@@ -69,6 +69,20 @@ test("failuresCoveredByBase rejects a PR regression hiding behind a base flake",
       "task::fineract-provider:spotbugsMain",
     ],
   });
+  // A duration suffix after FAILED does not change the captured name, and a PASSED line with a duration is no failure.
+  const provisioningClass = "org.apache.fineract.integrationtests.provisioning.LoanProvisioningDeltaIntegrationTest";
+  const timedPr = [provisioningClass, "  Test theWriteOffPostsOnlyItsRelease() FAILED"].join("\n");
+  const timedBase = [
+    provisioningClass,
+    "  Test theWriteOffPostsOnlyItsRelease() FAILED (8.8s)",
+    "  Test aTransferUndoIsRefused() PASSED (6.9s)",
+  ].join("\n");
+  expect(failuresCoveredByBase(timedPr, timedBase)).toEqual({ covered: true, newFailures: [] });
+  expect(extractFailedTests(timedBase)).toEqual(new Set([`${provisioningClass} > theWriteOffPostsOnlyItsRelease()`]));
+  expect(
+    extractFailedTests("com.example.FooTest > slow() FAILED (1m 2s)\ncom.example.FooTest > quick() FAILED (350ms)\n"),
+  ).toEqual(new Set(["com.example.FooTest > slow()", "com.example.FooTest > quick()"]));
+  expect(extractFailedTests("com.example.FooTest > fine() PASSED (1.2s)\n")).toEqual(new Set());
   const mechanicalPr = "mechanical: fineract-provider/src/main/java/A.java:9: Gson coerces request JSON here\n";
   expect(failuresCoveredByBase(mechanicalPr, testLoggerBase)).toEqual({
     covered: false,

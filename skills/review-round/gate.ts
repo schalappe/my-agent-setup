@@ -727,6 +727,10 @@ export function baseRunRan(prRun: ExecRecord, baseRun: ExecRecord): boolean {
 export function extractFailedTests(logText: string): Set<string> {
   const failed = new Set<string>();
   let currentClass: string | undefined;
+  // Gradle loggers may append a duration after FAILED, e.g. "(8.8s)", "(350ms)" or "(1m 2s)".
+  const duration = String.raw`(?:\s+\((?:\d+(?:\.\d+)?(?:ms|s|m|h)\s*)+\))?`;
+  const junitFailed = new RegExp(String.raw`^([\w.$]+\s+>\s+.+?)\s+FAILED${duration}$`);
+  const testLoggerFailed = new RegExp(String.raw`^Test\s+(.+?)\s+FAILED${duration}$`);
   for (const raw of logText.split(/\r?\n/)) {
     const line = raw.trim();
     const bun = /^\(fail\)\s+(.+?)(?:\s+\[\d+(?:\.\d+)?m?s\])?$/.exec(line);
@@ -734,7 +738,7 @@ export function extractFailedTests(logText: string): Set<string> {
       failed.add(bun[1]!.trim());
       continue;
     }
-    const junit = /^([\w.$]+\s+>\s+.+?)\s+FAILED$/.exec(line);
+    const junit = junitFailed.exec(line);
     if (junit) {
       failed.add(junit[1]!.trim());
       continue;
@@ -744,7 +748,7 @@ export function extractFailedTests(logText: string): Set<string> {
       currentClass = classHeader[1]!;
       continue;
     }
-    const testLogger = /^Test\s+(.+?)\s+FAILED$/.exec(line);
+    const testLogger = testLoggerFailed.exec(line);
     if (testLogger && currentClass) {
       failed.add(`${currentClass} > ${testLogger[1]!.trim()}`);
       continue;
