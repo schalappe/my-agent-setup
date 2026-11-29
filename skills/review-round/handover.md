@@ -13,7 +13,7 @@ Final phase of [review-round](SKILL.md) (`wt`, `dir`, `gate`, `End` as set there
    - `stop` → [Land](#land) up to merge; keep the worktree.
    - `send` → if `$dir/decisions.md` exists, ask as for `ask`; otherwise choose Squash-merge automatically, filing any untracked `known failure on base` in `$dir/pre-existing.md` (repo category label + `needs-triage`) while leaving other pre-existing findings drafted.
 5. If Squash-merge chosen → [Land](#land).
-6. If filing chosen → `gh issue create`.
+6. If filing chosen → `gh issue create --assignee @me`.
 7. Run [Worktree](#worktree) if Squash-merge didn't already and `End != stop`.
 
 ## Land
