@@ -33,7 +33,7 @@ Write `standards.prompt`, `spec.prompt`, and `correctness.prompt` in `d=$(mktemp
 - **Correctness**: spec path/contents (when present). Ask to check callers outside the diff (`git grep`), UI/read states (loading, empty, error, refused, forbidden), write failure paths (validation, partial success, retry, concurrency), dependency-bump changelogs/lockfiles, and condition-inversion mutations in a throwaway worktree of `HEAD` (removing it after). Zero findings is valid.
 
 Dispatch in parallel ([harness.md](../review-round/harness.md#harness-operations)):
-- **Under T3 Code**: `delegate_task` (`codex`, `gpt-6.2-astra`, `reasoningEffort: "high"`, `mode: "async"`) per axis, reading `$d/<axis>.prompt` from repo root without editing tracked files. If an axis fails or `t3_thread_read(view: "activity")` shows 0 tool calls, rerun once then report failed.
+- **Under T3 Code**: `delegate_task` (`codex`, `gpt-6.2-astra`, `reasoningEffort: "medium"`, `mode: "async"`) per axis, reading `$d/<axis>.prompt` from repo root without editing tracked files. If an axis fails or `t3_thread_read(view: "activity")` shows 0 tool calls, rerun once then report failed.
 - **Outside T3 Code**:
   ```bash
   for axis in standards spec correctness; do

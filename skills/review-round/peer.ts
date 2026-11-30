@@ -1,13 +1,13 @@
 #!/usr/bin/env bun
 // Runs one headless Codex peer agent through `codex exec`, with its own CLI and login and no proxy. The roles are
-// fixed: Claude Opus 5.5 writes all code and fixes; GPT-6.2 Astra (high) reviews, critiques plans, and judges whether
+// fixed: Claude Opus 5.5 writes all code and fixes; GPT-6.2 Astra (medium) reviews, critiques plans, and judges whether
 // two findings are the same defect; GPT-6.2 Sol (medium) verifies, so checks never share the writer's blind spots. The
 // peer never depends on which harness or session runs the skill.
 //
 //   bun peer.ts --check [--model MODEL]
 //       runs the peer once on a one-line prompt; prints `codex <model>` and exits 0, or says what failed and exits 1.
 //   bun peer.ts --access read|shell|full --trace FILE [--model MODEL] [--effort LEVEL] [--schema FILE] [--add-dir DIR]... < prompt > answer.json
-//       one run from the current directory (defaults: gpt-6.2-astra, effort high). FILE receives the raw JSONL trace
+//       one run from the current directory (defaults: gpt-6.2-astra, effort medium). FILE receives the raw JSONL trace
 //       (the evidence trace.ts and the review gate read). Stdout gets {engine, model, is_error, result,
 //       structured_output, opened, tool_calls}.
 //
@@ -26,7 +26,7 @@ export type Effort = "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
 export type PeerOptions = { model?: string; effort?: Effort };
 
 const EFFORTS: readonly Effort[] = ["low", "medium", "high", "xhigh", "max", "ultra"];
-export const REVIEW_PEER = { engine: "codex" as Engine, model: "gpt-6.2-astra", effort: "high" as Effort };
+export const REVIEW_PEER = { engine: "codex" as Engine, model: "gpt-6.2-astra", effort: "medium" as Effort };
 export const VERIFY_PEER = { engine: "codex" as Engine, model: "gpt-6.2-sol", effort: "medium" as Effort };
 
 type Options = { check: boolean; access?: Access; trace?: string; model: string; effort: Effort; schema?: string; addDirs: string[] };
