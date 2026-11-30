@@ -99,7 +99,7 @@
 //   failed, or the fixer rejected it and the reviewer reported it again). Only two kinds of pair can repeat: the same
 //   file (a failed fix), or an earlier finding the fixer rejected (a disagreement). The same pattern found in another
 //   file is a new instance: the loop goes on and the round cap bounds it. "Same defect" is judged by the peer,
-//   GPT-6.2 Astra through peer.ts: fixes shift lines and the reviewer rewords titles, so file/line/title matching
+//   GPT-6.2 Sol (low) through peer.ts: fixes shift lines and the reviewer rewords titles, so file/line/title matching
 //   misses repeats. Each pair is judged once and kept in same-defect.json (its run's trace in same-defect.jsonl), so
 //   the verdict is a deterministic function of the round files and those kept judgments. The repeats behind a stall
 //   are written to stall.json and printed with the judge's reason.
@@ -118,7 +118,7 @@ import { closeSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync,
 import { constants as osConstants, tmpdir } from "node:os";
 import { basename, join, relative } from "node:path";
 import { $ } from "bun";
-import { runPeer } from "./peer";
+import { runPeer, SAME_DEFECT_PEER } from "./peer";
 import { openedBundle, openedFile, patchHeader, printedText, readTrace } from "./trace";
 import { isUiFile, TEST_FILE } from "./ui";
 
@@ -557,6 +557,15 @@ function describeJudged(rounds: EarlierRound[]): string {
   ].join("\n");
 }
 
+// Test, fixture, and documentation paths carry no runtime attack surface, so a slice containing only those skips the
+// dedicated security pass.
+const NON_SECURITY_PATH =
+  /(?:^|\/)(?:__tests__|tests?|specs?|fixtures?|mocks?)(?:\/|$)|\.(?:test|spec|stories)\.[^/]+$|(?:Test|Tests|Spec)\.(?:java|kt|ts|tsx|js|jsx|py|rs|go)$|\.(?:md|mdx|rst|adoc)$/i;
+
+export function needsSecurityReview(paths: string[]): boolean {
+  return paths.length > 0 && paths.some((path) => !NON_SECURITY_PATH.test(path));
+}
+
 async function slice(round: string): Promise<string[]> {
   const dir = await stateDir();
   const roundDir = `${dir}/round-${round}`;
@@ -601,9 +610,12 @@ async function slice(round: string): Promise<string[]> {
     const sliceList = [`bundle: ${bundlePath(roundDir, name)} (every patch below, in one file)`, ...patches].join("\n");
     const context = { intent, reviewGuide, decisions, checks, scope, judged, files, generated: generatedList, slice: sliceList };
     await Bun.write(`${roundDir}/review-${name}.prompt`, buildReviewPrompt(REVIEW_TASK, context));
-    await Bun.write(`${roundDir}/review-sec-${name}.prompt`, buildReviewPrompt(security, context));
     await Bun.write(`${roundDir}/slice-${name}.txt`, `${paths.join("\n")}\n`);
-    names.push(name, `sec-${name}`);
+    names.push(name);
+    if (needsSecurityReview(paths)) {
+      await Bun.write(`${roundDir}/review-sec-${name}.prompt`, buildReviewPrompt(security, context));
+      names.push(`sec-${name}`);
+    }
   }
   // Written even when empty: `record` tells "nothing to review" from "slice never ran" by this file.
   await Bun.write(`${roundDir}/slices`, names.length > 0 ? `${names.join("\n")}\n` : "");
@@ -1362,7 +1374,7 @@ async function resume(): Promise<{ resumed: boolean; message: string }> {
 // A pair can repeat only when it shares a file (the fix there failed) or the earlier finding was rejected (the
 // reviewer re-raised it). The same pattern in another file is a new instance, so it never stalls the loop: an
 // earlier fix that worked where it applied is progress, and the round cap bounds the rest.
-// GPT-6.2 Astra judges the candidate pairs it has not judged before, in one peer run; every judgment is kept in
+// GPT-6.2 Sol (low) judges the candidate pairs it has not judged before, in one peer run; every judgment is kept in
 // same-defect.json, keyed by the pair's text, so the verdict over the same round files is always the same.
 export async function repeatsEarlier(dir: string, latest: Finding[], earlier: Earlier[]): Promise<Repeat[]> {
   const pairs = latest
@@ -1415,7 +1427,7 @@ async function judgeSameDefect(dir: string, pairs: { latest: Finding; earlier: F
     2,
   )}\n</pairs>`;
   const schema = join(import.meta.dir, "same-defect-schema.json");
-  const { exit, trace } = await runPeer("read", prompt, `${dir}/same-defect.jsonl`, schema);
+  const { exit, trace } = await runPeer("read", prompt, `${dir}/same-defect.jsonl`, schema, undefined, SAME_DEFECT_PEER);
   if (exit !== 0 || trace.isError) throw new Error(`same-defect judge failed (exit ${exit}): ${trace.text || "no answer"}; trace in ${dir}/same-defect.jsonl`);
   const answers = isObject(trace.output) && Array.isArray(trace.output.pairs) ? trace.output.pairs : undefined;
   const judgments = pairs.map((_, index) => answers?.filter((answer) => isObject(answer) && answer.index === index));

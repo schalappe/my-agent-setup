@@ -9,9 +9,10 @@ Roles are fixed regardless of harness or who wrote the code (human included). Se
 | Role | Model | Route |
 |---|---|---|
 | Implementers, fixers, mergers | Claude Opus 5.5 | Opus subagent (table below); orchestration never edits code directly |
-| Plan critique, cold read, review | GPT-6.2 Astra (`reasoningEffort: "medium"`) | Under T3 Code: `delegate_task` (`providerInstanceId: "codex"`, `model: "gpt-6.2-astra"`, `reasoningEffort: "medium"`, `mode: "async"`, follow `next`). Outside T3: `bun ~/.agents/skills/review-round/peer.ts` |
-| Verification | GPT-6.2 Sol (`reasoningEffort: "medium"`) | Under T3 Code: `delegate_task` (`providerInstanceId: "codex"`, `model: "gpt-6.2-sol"`, `reasoningEffort: "medium"`, `mode: "async"`, follow `next`). Outside T3: `bun ~/.agents/skills/review-round/peer.ts --model gpt-6.2-sol --effort medium` |
-| Same-defect judgment | GPT-6.2 Astra (`reasoningEffort: "medium"`) | Headless `peer.ts` invoked by `gate.ts` (cached in `same-defect.json`) |
+| Read-only research / exploration | Claude Sonnet 5.5 (or GPT-6.2 Sol) | Cheaper read-only subagent; never Opus |
+| High-stakes critique & review (`M`/`L` or money/security/migration cold reads, cross-ticket passes, spec plan critiques, `review-round` R1 correctness & sensitive-surface security) | GPT-6.2 Astra (`reasoningEffort: "medium"`) | Under T3 Code: `delegate_task` (`providerInstanceId: "codex"`, `model: "gpt-6.2-astra"`, `reasoningEffort: "medium"`, `mode: "async"`, follow `next`). Outside T3: `bun ~/.agents/skills/review-round/peer.ts` |
+| Standard review, light cold reads & verification (`XS`/`S` & 2nd-pass cold reads, `review-round` R2+ re-reviews & standard security slices, live verification) | GPT-6.2 Sol (`reasoningEffort: "medium"`) | Under T3 Code: `delegate_task` (`providerInstanceId: "codex"`, `model: "gpt-6.2-sol"`, `reasoningEffort: "medium"`, `mode: "async"`, follow `next`). Outside T3: `bun ~/.agents/skills/review-round/peer.ts --model gpt-6.2-sol --effort medium` |
+| Same-defect judgment | GPT-6.2 Sol (`reasoningEffort: "low"`) | Headless `peer.ts` invoked by `gate.ts` (`SAME_DEFECT_PEER`, cached in `same-defect.json`) |
 | Verdicts (`green`, `converged`, `stalled`, `ready`) | Deterministic | `gate.ts` over recorded files |
 
 - Call `orchestrator_capabilities` once per T3 thread before the first `delegate_task`. `trace.ts` parses both `t3_thread_read(view: "activity")` dumps and `peer.ts` JSONL traces.

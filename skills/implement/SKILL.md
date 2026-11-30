@@ -14,7 +14,7 @@ Main owns scope, decisions, and acceptance: read the tickets, spec, touched proj
 
 Subagents report open product/business questions instead of guessing. Main answers from tickets, docs, or conversation, asks the user when it is their call (with an `End`, see [Decisions with an End](#decisions-with-an-end)), and resumes the subagent with the answer. At the end, Main **harmonises** what was built against what was asked and decided, closing every gap until they match.
 
-Model roles and harness mapping are fixed: see [harness.md](../review-round/harness.md#model-roles) (Opus 5.5 writes/merges/fixes; GPT-6.2 Astra critiques and reviews; GPT-6.2 Sol verifies).
+Model roles and harness mapping are fixed: see [harness.md](../review-round/harness.md#model-roles) (Opus 5.5 writes/merges/fixes; GPT-6.2 Astra handles high-stakes critiques/reviews; GPT-6.2 Sol verifies and runs light reviews/cold reads; Sonnet 5.5 handles read-only exploration).
 
 ### Decisions with an End
 
@@ -24,7 +24,7 @@ With `send`/`stop`, the user is away: build on your recommended default and appe
 
 1. Read the tickets/spec and build the task graph (on GitHub: `bun ~/.agents/skills/implement/plan-graph.ts <owner/repo> <issue>...`). Record `git -C <main-checkout> status --porcelain` as baseline.
 2. *(Optional)* Dispatch an exploration subagent to save shared markdown notes outside the repo for implementers.
-3. Run the [plan critique](../review-round/harness.md#model-roles) on the tickets, spec, and task graph unless GPT-6.2 Astra already reviewed this version (for a single ticket, a clean Astra cold read recorded by `/scout` on this version counts; multi-ticket specs still critique the combined spec and task graph). Resolve each objection before implementing.
+3. Run the [plan critique](../review-round/harness.md#model-roles) on the tickets, spec, and task graph unless a peer already reviewed this version (for a single ticket, a clean cold read recorded by `/scout` on this version counts; multi-ticket specs still critique the combined spec and task graph on GPT-6.2 Astra). Resolve each objection before implementing.
 4. Create the worktree and branch:
    - **One ticket**: a feature branch; the implementer works on it directly.
    - **Spec shape**:
@@ -40,12 +40,12 @@ With `send`/`stop`, the user is away: build on your recommended default and appe
    After each wave, re-check `git -C <main-checkout> status --porcelain`; move any stray edit not in baseline into its owning worktree and restore the main checkout.
 6. *(Spec shape)* Merge each finished ticket with a merger subagent, then dispatch newly unblocked frontier tickets.
 7. *(Only without an `End`)* Run `branch-review` on the branch. Ask the user on doubtful/partial/product findings; fix the rest in one implementer subagent, then re-run `branch-review` once on the fix commits alone and fix what it finds. With an `End`, skip this step (`review-round` round 1 is the first review).
-8. **Harmonise** against tickets, spec, decisions, and (if step 7 ran) review findings. Fix small adjacent findings subagents only reported.
+8. **Harmonise & simplify** against tickets, spec, decisions, and (if step 7 ran) review findings. Fix small adjacent findings subagents only reported, then run the `simplify` skill once on the branch diff in one Opus (`medium`) subagent before `verify-0`.
 9. **Final verification (`round 0`)** on the settled tree (including doc/skill edits), using `gate=~/.agents/skills/review-round/gate.ts` from the branch worktree:
    - Check [Land](../review-round/handover.md#land) step 1's base listing and merge the base first if any touched file moved on base.
    - Run `bun $gate prepare 0 --base <base>` and `bun $gate brief 0`, then build the brief and launch/clean up any `verify-<app>` stack per `review-round`'s [Verify](../review-round/SKILL.md#1-verify) and [Verifier](../review-round/SKILL.md#verifier) rules (include a progress file for multi-minute runs; keep unreachable states out of `verify-0.json` and list them as `not verified` in the hand-off table so `review-round` can reuse `verify-0.json`).
    - Loop until `bun $gate verify 0` prints `green` (or `green (known failure on base: …)`) and `verify-0.json`'s `tree` equals `bun $gate tree`. Before any rerun, archive with `bun $gate attempt 0`, re-run `prepare 0` (if code changed) and `brief 0`.
-10. Commit to the branch. Rewrite any draft PR body with the `pr` skill (scope, non-goals, ticket rules/amounts/states/refusals, preserving `Closes #…` lines) because `review-round` hands it to reviewers as the intent. Keep the PR in draft—only `review-round` marks it ready. Without a PR, resolve tickets per the tracker and report the branch.
+10. Commit to the branch. Rewrite any draft PR body with the `pr` skill, copying the scouted ticket's acceptance criteria, expected values, hostile states, scope/non-goals, and `Closes #…` lines verbatim (never summarize them away), because `review-round` hands the PR body to reviewers as `<intent>`. Keep the PR in draft—only `review-round` marks it ready. Without a PR, resolve tickets per the tracker and report the branch.
 11. Remove per-ticket subagent worktrees; keep the feature/integration worktree for `review-round`.
 12. With an `End`, run `review-round` with `#<PR> <End>` in this turn once step 9 is green on the committed tree. Its reviewers see `decisions.md` as recorded open decisions. Place the acceptance table below in the final loop message, reading each row's revision/status from the `verify-N.json` matching the delivered `tree`.
 

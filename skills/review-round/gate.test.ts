@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { baseRunRan, buildReviewPrompt, convergedRound, describeDiff, diffBloat, diffSize, extractFailedTests, FINDING_RULES, failuresCoveredByBase, type Finding, formatReviewGuide, hotspots, pairKey, postResumeDivergence, REVIEW_TASK, readReviewGuide, repeatsEarlier, resumedAfter, securityChecklist } from "./gate";
+import { baseRunRan, buildReviewPrompt, convergedRound, describeDiff, diffBloat, diffSize, extractFailedTests, FINDING_RULES, failuresCoveredByBase, type Finding, formatReviewGuide, hotspots, needsSecurityReview, pairKey, postResumeDivergence, REVIEW_TASK, readReviewGuide, repeatsEarlier, resumedAfter, securityChecklist } from "./gate";
 
 test("diffSize counts hand-written lines and skips generated and binary files", () => {
   const numstat = "10\t2\tsrc/a.ts\n300\t280\tbun.lock\n-\t-\tlogo.png\n5\t0\tdocs/with\ttab.md\n";
@@ -704,4 +704,13 @@ test("buildReviewPrompt lays out the task and every context block in a fixed ord
   expect(full).toContain("</intent>\n<review_guide>\nSkip vendor/.\n</review_guide>\n<recorded_decisions>\n- default: X\n</recorded_decisions>\n<checks_passed>");
   expect(FINDING_RULES).toContain("<review_guide>, when present");
   expect(REVIEW_TASK).toContain(FINDING_RULES);
+});
+
+test("needsSecurityReview skips slices containing only tests, fixtures, or docs", () => {
+  expect(needsSecurityReview([])).toBe(false);
+  expect(needsSecurityReview(["docs/guide.md", "README.md"])).toBe(false);
+  expect(needsSecurityReview(["src/foo.test.ts", "tests/bar_test.py", "src/LoanTest.java", "fixtures/sample.json"])).toBe(false);
+  expect(needsSecurityReview(["src/foo.test.ts", "src/auth.ts"])).toBe(true);
+  expect(needsSecurityReview(["requirements.txt"])).toBe(true);
+  expect(needsSecurityReview(["package.json"])).toBe(true);
 });

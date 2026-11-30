@@ -1,0 +1,3 @@
+interface:
+  display_name: "Simplify"
+  short_description: "Single-pass refactor for reuse, clarity, and efficiency"
