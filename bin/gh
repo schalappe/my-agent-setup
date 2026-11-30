@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Wrapper around /usr/bin/gh: on ntaama/kari-banking, `gh issue create` needs --milestone and --parent
+# (kari-banking docs/agents/issue-tracker.md). GH_ISSUE_NO_PARENT=1 exempts the parent, for creating a parent issue.
+real=/usr/bin/gh
+if [[ "${1:-}" == issue && "${2:-}" == create ]]; then
+  repo="" milestone="" parent=""
+  args=("$@")
+  for ((i = 2; i < ${#args[@]}; i++)); do
+    case "${args[i]}" in
+      -R | --repo) repo="${args[i + 1]:-}" ;;
+      --repo=*) repo="${args[i]#--repo=}" ;;
+      -m | --milestone) milestone="${args[i + 1]:-}" ;;
+      --milestone=*) milestone="${args[i]#--milestone=}" ;;
+      --parent) parent="${args[i + 1]:-}" ;;
+      --parent=*) parent="${args[i]#--parent=}" ;;
+    esac
+  done
+  [[ -n "$repo" ]] || repo=$(git remote get-url origin 2>/dev/null)
+  if [[ "$repo" == *ntaama/kari-banking* ]]; then
+    missing=""
+    [[ -n "$milestone" ]] || missing+=" --milestone"
+    [[ -n "$parent" || "${GH_ISSUE_NO_PARENT:-}" == 1 ]] || missing+=" --parent"
+    if [[ -n "$missing" ]]; then
+      echo "gh issue create: every kari-banking issue needs a milestone and a parent; missing:$missing." >&2
+      echo "Pick the natural parent, or first create a fitting parent with GH_ISSUE_NO_PARENT=1 (docs/agents/issue-tracker.md)." >&2
+      exit 2
+    fi
+  fi
+fi
+exec "$real" "$@"
