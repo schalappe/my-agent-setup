@@ -6,7 +6,9 @@
 //   codex   `codex exec --json`: `item.*` events (`command_execution`, `agent_message`), `turn.completed|failed`.
 //   t3      `t3_thread_read(view: "activity")` of a reviewer run via delegate_task: one JSON object, or JSONL with one
 //           page per line, each `{ thread, items }`. Its commands are read like codex's: the first line of an item's
-//           text is the command, the rest its output. Its engine is the child thread's provider.
+//           text is the command, the rest its output. Its engine is the child thread's provider. A Pi child reads
+//           files through a `read` tool instead: a `dynamic_tool` item whose text is JSON `{ toolName, input, output }`
+//           (readPiTool).
 // A file counts as opened only through a whole-file read: claude's Read, or a codex shell command whose program
 // prints files (cat, sed, nl, head, tail, …), its glob arguments matched as the shell would, or whose output holds a
 // file's whole text (`printed`, checked by the gate against each patch). Codex has no read tool, so its evidence is the
@@ -118,6 +120,14 @@ function readT3(pages: T3Page[]): Trace {
     fullReads.push(...codexFullReads(command).map((path) => ({ path, output })));
     if (output) printed.push(output);
   }
+  const tools = items.filter((item) => item.type === "dynamic_tool" && isString(item.text));
+  for (const item of tools.filter((tool) => tool.status === "completed")) {
+    const read = readPiTool(item.text as string);
+    if (!read) continue;
+    opened.push(read.path);
+    fullReads.push(read);
+    printed.push(read.output);
+  }
   const answer = items.findLast(
     (item) => item.type === "assistant_message" && item.status === "completed" && isString(item.text),
   );
@@ -130,7 +140,7 @@ function readT3(pages: T3Page[]): Trace {
     printed,
     text,
     output: parseJsonAnswer(text),
-    toolCalls: commands.length,
+    toolCalls: commands.length + tools.length,
     isError: lastThread.status !== "completed",
   };
 }
@@ -243,6 +253,24 @@ function readCodex(events: Event[]): Trace {
     toolCalls: commands.length,
     isError: failed || !events.some((event) => event.type === "turn.completed"),
   };
+}
+
+// A whole-file read by Pi's `read` tool, or undefined. Whole means from the first line (offset absent or 1) with no
+// limit, an output that is not an error, and no truncation notice: the tool cuts long files and ends the output with
+// `Use offset=N to continue`. Any other tool (codemode, which may read through tools.read) proves nothing.
+export function readPiTool(text: string): FullRead | undefined {
+  let call: unknown;
+  try {
+    call = JSON.parse(text);
+  } catch {
+    return undefined; // a cut item text: no proof
+  }
+  if (!isObject(call) || call.toolName !== "read" || call.isError === true || !isObject(call.input)) return undefined;
+  const { path, offset, limit } = call.input;
+  if (!isString(path) || !isString(call.output)) return undefined;
+  if ((offset != null && offset !== 1) || limit != null) return undefined;
+  if (/Use offset=\d+ to continue/.test(call.output)) return undefined;
+  return { path, output: call.output };
 }
 
 // Whether a command printed `text` whole. An empty text proves nothing, since every output holds it.

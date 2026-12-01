@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { openedBundle, openedFile, printedText, readTrace } from "./trace";
+import { openedBundle, openedFile, patchHeader, printedText, readTrace } from "./trace";
 
 const codexRun = (...commands: string[]) => codexRunWithOutput(...commands.map((command) => [command, ""] as [string, string]));
 const codexRunWithOutput = (...commands: [string, string][]) =>
@@ -176,4 +176,53 @@ test("a claude Read prints the bundle whole only without offset or limit and wit
   expect(read({ file_path: bundle }, { content: "File does not exist.", is_error: true })).toBe(false);
   expect(read({ file_path: bundle }, { content: numbered.slice(0, numbered.indexOf("=== PATCH: b.py ===")) })).toBe(false);
   expect(read({ file_path: bundle })).toBe(false);
+});
+
+const piRead = (position: number, input: Record<string, unknown>, output: string, status = "completed", isError?: boolean) => ({
+  position,
+  type: "dynamic_tool",
+  title: "read",
+  status,
+  text: JSON.stringify({ toolName: "read", input, output, ...(isError === undefined ? {} : { isError }) }),
+});
+
+test("a Pi read tool's whole-file read opens the file and counts as a full read of the bundle", () => {
+  const bundle = "/r/round-1/slice-A.patch";
+  const bundleText = `${patchHeader("a.ts")}\ndiff a\n${patchHeader("b.ts")}\ndiff b\n`;
+  const trace = readTrace(
+    JSON.stringify(
+      t3Page(
+        [piRead(1, { path: bundle, offset: 1, limit: null }, bundleText), piRead(2, { path: "/w/c.ts" }, "c\n"), t3Answer(3)],
+        "completed",
+        "pi",
+      ),
+    ),
+  );
+  expect(trace.opened).toEqual([bundle, "/w/c.ts"]);
+  expect(openedBundle(trace.fullReads, bundle, ["a.ts", "b.ts"])).toBe(true);
+  expect(printedText(trace.printed, bundleText)).toBe(true);
+  expect(trace.toolCalls).toBe(2);
+});
+
+test("a partial, truncated, failed, or errored Pi read proves nothing, nor does codemode", () => {
+  const items = [
+    piRead(1, { path: "/w/a.ts", offset: 40 }, "x\n"),
+    piRead(2, { path: "/w/b.ts", limit: 10 }, "x\n"),
+    piRead(3, { path: "/w/c.ts" }, "x\n\n[120 more lines in file. Use offset=11 to continue.]"),
+    piRead(4, { path: "/w/d.ts" }, "x\n", "failed"),
+    piRead(5, { path: "/w/e.ts" }, "ENOENT", "completed", true),
+    {
+      position: 6,
+      type: "dynamic_tool",
+      title: "codemode",
+      status: "completed",
+      text: JSON.stringify({ toolName: "codemode", input: { code: "tools.read({path:'/w/f.ts'})" }, output: "f\n" }),
+    },
+    { position: 7, type: "dynamic_tool", title: "read", status: "completed", text: '{"toolName":"read","input":{"pa' },
+    t3Answer(8),
+  ];
+  const trace = readTrace(JSON.stringify(t3Page(items, "completed", "pi")));
+  expect(trace.opened).toEqual([]);
+  expect(trace.fullReads).toEqual([]);
+  expect(trace.toolCalls).toBe(7);
 });
