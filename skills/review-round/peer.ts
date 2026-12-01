@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 // Runs one headless Codex peer agent through `codex exec`, with its own CLI and login and no proxy. The roles are
-// fixed: Claude Opus 5.5 writes all code and fixes; GPT-6.2 Astra (medium) handles high-stakes reviews and critiques;
-// GPT-6.2 Sol verifies (medium), handles lighter reviews/cold-reads (medium), and judges same-defect pairs (low). The
+// fixed: Claude Opus 5.5 writes all code and fixes; GPT-6.2 Astra (medium) handles plan critiques and reviews of
+// sensitive surfaces; GPT-6.2 Sol verifies and handles ordinary reviews and cold reads (medium or high, per harness.md),
+// and judges same-defect pairs (low). The
 // peer never depends on which harness or session runs the skill.
 //
 //   bun peer.ts --check [--model MODEL]
@@ -25,7 +26,7 @@ export type Access = "read" | "shell" | "full";
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
 export type PeerOptions = { model?: string; effort?: Effort };
 
-const EFFORTS: readonly Effort[] = ["low", "medium", "high", "xhigh", "max", "ultra"];
+export const EFFORTS: readonly Effort[] = ["low", "medium", "high", "xhigh", "max", "ultra"];
 export const REVIEW_PEER = { engine: "codex" as Engine, model: "gpt-6.2-astra", effort: "medium" as Effort };
 export const VERIFY_PEER = { engine: "codex" as Engine, model: "gpt-6.2-sol", effort: "medium" as Effort };
 export const SAME_DEFECT_PEER = { engine: "codex" as Engine, model: "gpt-6.2-sol", effort: "low" as Effort };

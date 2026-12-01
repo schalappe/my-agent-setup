@@ -1,0 +1,14 @@
+{
+  "id": "date-only-parsed-as-utc",
+  "kind": "must_catch",
+  "reviewer": "correctness",
+  "intent": "Show each event's day of the month on the agenda. Event dates come from the API as date-only strings like \"2025-03-10\"; the app runs in browsers across Europe and the Americas.",
+  "files": {
+    "src/agenda.ts": "diff --git a/src/agenda.ts b/src/agenda.ts\n--- a/src/agenda.ts\n+++ b/src/agenda.ts\n@@ -1,5 +1,8 @@\n export type AgendaEvent = { title: string; date: string }; // \"YYYY-MM-DD\"\n \n export function eventLabel(event: AgendaEvent): string {\n-  return event.title;\n+  const day = new Date(event.date).getDate();\n+  return `${day} — ${event.title}`;\n }\n"
+  },
+  "expect": {
+    "file": "src/agenda.ts",
+    "min_severity": "major",
+    "match": "utc|time.?zone|timezone|offset|previous day|day before|off by one|local"
+  }
+}

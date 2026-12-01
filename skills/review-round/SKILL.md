@@ -9,7 +9,7 @@ argument-hint: "[#PR] [max rounds, default 5] [send|stop]"
 Verify → review → fix rounds on a PR (e.g. `/review-round #42 5`). The skill runs the loop itself—never wrap it in `/loop`.
 
 - **Args**: `#PR` (or URL; defaults to current branch's PR), bare `M` = max rounds (default `5`; a PR always takes `#`), `End` = `send` (merge when ready), `stop` (ready + green checks), or default `ask`. Only the user's invocation sets `End`.
-- **Roles & harness**: fixed across Claude Code, Codex, and T3 Code—see [harness.md](harness.md#model-roles). Opus 5.5 writes all fixes (medium for red/minor/CI/merge, high for findings); GPT-6.2 Astra (medium) handles R1 correctness and sensitive-surface security reviews; GPT-6.2 Sol handles verification (medium), R2+ re-reviews and standard security slices (medium), and same-defect judgments (low); `gate.ts` computes every verdict. Stop at preflight if Opus subagents cannot run ([harness.md](harness.md#harness-operations)).
+- **Roles & harness**: fixed across Claude Code, Codex, and T3 Code—see [harness.md](harness.md#model-roles). Opus 5.5 writes all fixes (medium for red/minor/CI/merge, high for findings); GPT-6.2 Astra (medium) reviews R1 slices touching a sensitive surface and re-checks `critical` fixes; GPT-6.2 Sol handles R1 correctness of other source slices (high), verification, test/doc-only slices, standard security slices and other R2+ re-reviews (medium), and same-defect judgments (low); `gate.ts` computes every verdict. Stop at preflight if Opus subagents cannot run ([harness.md](harness.md#harness-operations)).
 - **Fixer contract**: every fixer brief (red, findings, minor pass) requires running the repo's fast static and mechanical checks on touched modules (per `AGENTS.md`, e.g. `gates.sh --dry-run` and `check -x test -x postgresTest -PstaticCheckModules=...`), running long checks in the foreground to completion (with exit codes), returning compiling code that passes static checks, and replying `{"fixed":[titles],"rejected":[{"file","line","title","reason"}]}` (save red/findings replies to `$p/fix.json`).
 - **State**: shared across worktrees in `dir=$(git rev-parse --path-format=absolute --git-common-dir)/review/<branch>`. Re-resolve context every round; never carry findings in memory.
 - **Gate** (`gate=~/.agents/skills/review-round/gate.ts`, header documents every command): prints `converged` (latest round on current tree is green with 0 critical/major) or `stalled` (same-defect repeat, 3-round file hotspot, post-resume non-decreasing majors, or runaway diff bloat, written to `$dir/stall.json`). Never edit state files (`verify-N.json`, `round-N.json`, `status`) yourself—only the verifier writes `verify-N.json` and `gate.ts` writes the rest.
@@ -112,21 +112,22 @@ Confirm `bun $gate tree` equals `verify-N.json`'s `tree` (else redo step 1).
 
 Run `slices=$(bun $gate slice $N)`. It writes correctness (`review-S.prompt`) and, for non-test/non-doc slices, security (`review-sec-S.prompt`) prompts and `slice-S.patch` bundles—full diff on the first reviewed round, only files changed since the previous reviewed round (plus rejected-finding files) on re-reviews. A non-empty `REVIEW.md` at the repo root (the repo's own review rules) is injected into every prompt as `<review_guide>`, read from the merge-base so a PR cannot weaken its own review rules (a symlinked `REVIEW.md` is ignored). Empty output → nothing changed, go to step 4.
 
-Pick each slice's model per [harness.md](harness.md#model-roles):
-- `gpt-6.2-astra` (`medium`): round 1 correctness slices, round 1 `sec-*` slices touching sensitive surfaces (auth, permissions, money, migrations, API/input handling, secrets/crypto, dependencies), and round 2+ slices re-checking a sensitive file or a critical-finding fix.
-- `gpt-6.2-sol` (`medium`): standard-surface `sec-*` slices and routine round 2+ re-review slices.
+Pick each slice's model and effort per [harness.md](harness.md#model-roles) and write them to `$p/route`, one `<slice> <model> <effort>` line per name in `$slices` (e.g. `A gpt-6.2-sol high`):
+- `gpt-6.2-astra` (`medium`): round 1 correctness and `sec-*` slices touching a [sensitive surface](harness.md#sensitive-surface), and round 2+ slices re-checking the fix of a `critical` finding.
+- `gpt-6.2-sol` (`high`): other round 1 correctness slices that have a `sec-*` twin (the gate writes one only for slices with source files).
+- `gpt-6.2-sol` (`medium`): round 1 correctness slices without a `sec-*` twin (test/doc-only), standard-surface `sec-*` slices, and every other round 2+ slice.
 
 Run up to 8 reviewer peers in parallel (fresh context, read-only), then `bun $gate reviewed $N`:
-- **Under T3 Code**: `delegate_task` (`codex`, `<slice-model>`, `reasoningEffort: "medium"`, `mode: "async"`) per slice `S`, instructing it to read `$p/review-$S.prompt` in `$wt` (read-only), print `$p/slice-<letter>.patch` with one `cat`, reply ONLY with JSON matching `~/.agents/skills/review-round/reviewer-schema.json`, and open no other skills. When done, paginate `t3_thread_read(threadId, view: "activity", afterPosition: -1, limit: 100, maxCharsPerItem: 20000)` to `$p/review-$S.jsonl` (one page per line), then run `bun $gate reviewed $N`. If activity pages are too large or truncated, run reviewers with the `peer.ts --model <slice-model> --trace "$p/review-$S.jsonl"` command below instead (writes directly to disk with zero tokens in conductor context); never read T3's internal SQLite database.
+- **Under T3 Code**: `delegate_task` (`codex`, `<slice-model>`, `reasoningEffort: "<slice-effort>"`, `mode: "async"`) per slice `S`, instructing it to read `$p/review-$S.prompt` in `$wt` (read-only), print `$p/slice-<letter>.patch` with one `cat`, reply ONLY with JSON matching `~/.agents/skills/review-round/reviewer-schema.json`, and open no other skills. When done, paginate `t3_thread_read(threadId, view: "activity", afterPosition: -1, limit: 100, maxCharsPerItem: 20000)` to `$p/review-$S.jsonl` (one page per line), then run `bun $gate reviewed $N`. If activity pages are too large or truncated, run reviewers with the `peer.ts --model <slice-model> --effort <slice-effort> --trace "$p/review-$S.jsonl"` command below instead (writes directly to disk with zero tokens in conductor context); never read T3's internal SQLite database.
 - **Outside T3 Code**:
   ```bash
   cd "$wt"
   i=0
-  while IFS= read -r S; do
-    bun $peer --model "$model" --access read --schema ~/.agents/skills/review-round/reviewer-schema.json --add-dir "$p" \
+  while read -r S model effort; do
+    bun $peer --model "$model" --effort "$effort" --access read --schema ~/.agents/skills/review-round/reviewer-schema.json --add-dir "$p" \
       --trace "$p/review-$S.jsonl" < "$p/review-$S.prompt" 2> "$p/review-$S.log" > /dev/null &
     i=$((i + 1)); [ $((i % 8)) -eq 0 ] && wait
-  done <<< "$slices"
+  done < "$p/route"
   wait
   bun $gate reviewed $N
   ```
@@ -167,4 +168,4 @@ Then print `$dir/pre-existing.md` (if present): keep `tracked: #<N>` links as-is
 
 `bun ~/.agents/skills/review-round/noise.ts <repo>...` reports per-loop rounds, majors, rejection rates/reasons, pre-existing counts, and verify minutes. High rejection share → tune `REVIEW_TASK` in `gate.ts`. Repeated rejection reasons or an overgrown `REVIEW.md` feed `/retro`, which updates and prunes `REVIEW.md` and `AGENTS.md`.
 
-Before and after a prompt change, `bun ~/.agents/skills/review-round/eval.ts [case-id...]` runs the real reviewer prompts live on GPT-6.2 Astra against the known-answer cases in `evals/` (defects that must be caught, clean diffs that must stay clean) and prints `must_catch` recall and `must_stay_clean` clean rate. Exit 1 = a regression. `eval.ts --dry-run` only validates the cases and builds their prompts; it calls no model and measures nothing.
+Before and after a prompt change, `bun ~/.agents/skills/review-round/eval.ts [case-id...]` runs the real reviewer prompts live (GPT-6.2 Astra by default; `--model`/`--effort` to compare another reviewer) against the known-answer cases in `evals/` (defects that must be caught, clean diffs that must stay clean) and prints `must_catch` recall and `must_stay_clean` clean rate. Exit 1 = a regression. `eval.ts --dry-run` only validates the cases and builds their prompts; it calls no model and measures nothing.

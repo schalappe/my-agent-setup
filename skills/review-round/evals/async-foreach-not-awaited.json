@@ -1,0 +1,14 @@
+{
+  "id": "async-foreach-not-awaited",
+  "kind": "must_catch",
+  "reviewer": "correctness",
+  "intent": "Archive finished projects: archiveFinished() moves every finished project to the archive and returns how many it archived. The nightly job logs that count and then deletes the originals.",
+  "files": {
+    "src/archive.ts": "diff --git a/src/archive.ts b/src/archive.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/archive.ts\n@@ -0,0 +1,12 @@\n+import { copyToArchive, listProjects } from \"./store\";\n+\n+// Copies every finished project to the archive and returns how many were copied.\n+export async function archiveFinished(): Promise<number> {\n+  const finished = (await listProjects()).filter((project) => project.status === \"finished\");\n+  finished.forEach(async (project) => {\n+    await copyToArchive(project);\n+  });\n+  return finished.length;\n+}\n",
+    "src/jobs/nightly.ts": "diff --git a/src/jobs/nightly.ts b/src/jobs/nightly.ts\n--- a/src/jobs/nightly.ts\n+++ b/src/jobs/nightly.ts\n@@ -1,6 +1,9 @@\n+import { archiveFinished } from \"../archive\";\n import { deleteFinished } from \"../store\";\n \n export async function nightly(log: (line: string) => void): Promise<void> {\n+  const archived = await archiveFinished();\n+  log(`archived ${archived} project(s)`);\n   await deleteFinished();\n }\n"
+  },
+  "expect": {
+    "min_severity": "major",
+    "match": "forEach|await|promise|race|before.*(copy|archiv)|not awaited|unawaited"
+  }
+}

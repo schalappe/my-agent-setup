@@ -1,0 +1,10 @@
+{
+  "id": "clean-pagination-fix",
+  "kind": "must_stay_clean",
+  "reviewer": "correctness",
+  "intent": "Fix: page 1 of the article list skipped the 20 newest articles. Pages are numbered from 1; the route already rejects page < 1 with a 400.",
+  "files": {
+    "src/articles.ts": "diff --git a/src/articles.ts b/src/articles.ts\n--- a/src/articles.ts\n+++ b/src/articles.ts\n@@ -7,7 +7,7 @@ const PAGE_SIZE = 20;\n export async function listArticles(page = 1): Promise<Article[]> {\n   return db.articles.findMany({\n     orderBy: { publishedAt: \"desc\" },\n-    skip: page * PAGE_SIZE,\n+    skip: (page - 1) * PAGE_SIZE,\n     take: PAGE_SIZE,\n   });\n }\n",
+    "test/articles.test.ts": "diff --git a/test/articles.test.ts b/test/articles.test.ts\n--- a/test/articles.test.ts\n+++ b/test/articles.test.ts\n@@ -10,3 +10,9 @@ test(\"returns at most 20 articles\", async () => {\n   await seedArticles(45);\n   expect(await listArticles(1)).toHaveLength(20);\n });\n+\n+test(\"page 1 starts with the newest article\", async () => {\n+  const seeded = await seedArticles(45);\n+  expect((await listArticles(1))[0].id).toBe(seeded.newest.id);\n+  expect((await listArticles(3)).length).toBe(5);\n+});\n"
+  }
+}

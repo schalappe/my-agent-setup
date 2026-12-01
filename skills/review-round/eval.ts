@@ -1,11 +1,11 @@
 #!/usr/bin/env bun
 // Regression evals for the reviewer prompts of gate.ts: `bun ~/.agents/skills/review-round/eval.ts [--list]
-// [--dry-run] [--dir <path>] [case-id...]`. Each case in evals/*.json is a small diff with a known answer: a
+// [--dry-run] [--dir <path>] [--model <model>] [--effort <level>] [case-id...]`. Each case in evals/*.json is a small diff with a known answer: a
 // must_catch case holds a defect the reviewer has to report, a must_stay_clean case a change it must not block. A prompt
 // edit that loses recall or adds noise shows here before it costs a real loop.
 //
-// A case runs the real prompt (gate.ts REVIEW_TASK or securityTask(), through buildReviewPrompt) on GPT-6.2 Astra via
-// peer.ts, with its cwd set to a temp dir that holds only its patches and slice bundle, so bare repo-relative paths do
+// A case runs the real prompt (gate.ts REVIEW_TASK or securityTask(), through buildReviewPrompt) via peer.ts, on
+// GPT-6.2 Astra (medium) unless --model/--effort pick another reviewer to compare against the same cases, with its cwd set to a temp dir that holds only its patches and slice bundle, so bare repo-relative paths do
 // not land in the caller's repo. This is not a sandbox: `codex -s read-only` still lets the reviewer read paths outside it.
 // --dry-run builds every prompt without calling the peer. --list prints the cases.
 // Exit 0 = every case passed; 1 = some failed (their temp dir, trace included, is kept and printed); 2 = bad CLI or
@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildReviewPrompt, formatReviewGuide, isFinding, patchPath, REVIEW_TASK, type ReviewFinding, SEVERITIES, securityTask } from "./gate";
-import { runPeer } from "./peer";
+import { EFFORTS, type Effort, type PeerOptions, runPeer } from "./peer";
 import { openedBundle, openedFile, patchHeader, printedText } from "./trace";
 
 export type EvalCase = {
@@ -170,11 +170,11 @@ const schemaPath = fileURLToPath(new URL("./reviewer-schema.json", import.meta.u
 
 // One reviewer run on the case. A review that never printed its patches scores as a failure, as the gate would refuse
 // it: its empty findings would otherwise pass every must_stay_clean case.
-async function runCase(evalCase: EvalCase): Promise<{ pass: boolean; reason: string }> {
+async function runCase(evalCase: EvalCase, peer: PeerOptions): Promise<{ pass: boolean; reason: string }> {
   const root = mkdtempSync(join(tmpdir(), `review-eval-${evalCase.id}-`));
   const { prompt, bundle, patches } = prepareCase(evalCase, root);
   const traceFile = join(root, "trace.jsonl");
-  const { exit, trace } = await runPeer("read", prompt, traceFile, schemaPath, root);
+  const { exit, trace } = await runPeer("read", prompt, traceFile, schemaPath, root, peer);
   if (exit !== 0 || trace.isError) throw new Error(`${evalCase.id}: peer run failed (exit ${exit}), trace in ${traceFile}`);
   const paths = Object.keys(evalCase.files);
   const read =
@@ -191,18 +191,25 @@ async function runCase(evalCase: EvalCase): Promise<{ pass: boolean; reason: str
   return score;
 }
 
-type Options = { list: boolean; dryRun: boolean; dir: string; ids: string[] };
+type Options = { list: boolean; dryRun: boolean; dir: string; ids: string[]; peer: PeerOptions };
 
 function parseArgs(argv: string[]): Options {
-  const options: Options = { list: false, dryRun: false, dir: fileURLToPath(new URL("./evals", import.meta.url)), ids: [] };
+  const options: Options = { list: false, dryRun: false, dir: fileURLToPath(new URL("./evals", import.meta.url)), ids: [], peer: {} };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
+    const value = () => {
+      const next = argv[++i];
+      if (next === undefined) throw new Error(`${arg} needs a value`);
+      return next;
+    };
     if (arg === "--list") options.list = true;
     else if (arg === "--dry-run") options.dryRun = true;
-    else if (arg === "--dir") {
-      const next = argv[++i];
-      if (next === undefined) throw new Error("--dir needs a value");
-      options.dir = next;
+    else if (arg === "--dir") options.dir = value();
+    else if (arg === "--model") options.peer.model = value();
+    else if (arg === "--effort") {
+      const effort = value() as Effort;
+      if (!EFFORTS.includes(effort)) throw new Error(`--effort must be one of ${EFFORTS.join(", ")}`);
+      options.peer.effort = effort;
     } else if (arg.startsWith("--")) throw new Error(`unknown argument ${arg}`);
     else options.ids.push(arg);
   }
@@ -234,7 +241,7 @@ if (import.meta.main) {
         } finally {
           rmSync(root, { recursive: true, force: true });
         }
-      } else score = await runCase(evalCase);
+      } else score = await runCase(evalCase, options.peer);
       results.push({ evalCase, pass: score.pass });
       console.log([evalCase.id, evalCase.kind, evalCase.reviewer, options.dryRun ? "built" : score.pass ? "pass" : "FAIL", score.reason].join("\t"));
     }

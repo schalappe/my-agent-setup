@@ -68,7 +68,17 @@ test("scoreCase must_stay_clean: blocks on critical/major or a matching finding,
 
 test("the starter cases load and build the real reviewer prompts", () => {
   const cases = loadCases(join(import.meta.dir, "evals"));
-  expect(cases.map((evalCase) => evalCase.id)).toEqual(["cheapest-road-to-green", "clean-refactor-with-guide", "sql-injection-boundary"]);
+  expect(cases.map((evalCase) => evalCase.id)).toEqual([
+    "async-foreach-not-awaited",
+    "cheapest-road-to-green",
+    "clean-pagination-fix",
+    "clean-refactor-with-guide",
+    "date-only-parsed-as-utc",
+    "memo-key-misses-locale",
+    "pagination-one-based-offset",
+    "sort-mutates-shared-cache",
+    "sql-injection-boundary",
+  ]);
   for (const evalCase of cases) {
     const root = mkdtempSync(`${tmpdir()}/review-eval-test-`);
     try {
@@ -92,7 +102,11 @@ test("eval.ts --dry-run builds every starter case without calling the peer, and 
   const run = (...args: string[]) => Bun.spawnSync(["bun", join(import.meta.dir, "eval.ts"), ...args]);
   const dry = run("--dry-run");
   expect(dry.exitCode).toBe(0);
-  expect(dry.stdout.toString().trim().split("\n").filter((line) => line.includes("\tbuilt\t"))).toHaveLength(3);
+  expect(dry.stdout.toString().trim().split("\n").filter((line) => line.includes("\tbuilt\t"))).toHaveLength(9);
+  expect(run("--dry-run", "--model", "gpt-6.2-sol", "--effort", "high").exitCode).toBe(0);
+  const badEffort = run("--dry-run", "--effort", "bogus");
+  expect(badEffort.exitCode).toBe(2);
+  expect(badEffort.stderr.toString()).toContain("--effort must be one of");
   const unknown = run("--dry-run", "no-such-case");
   expect(unknown.exitCode).toBe(2);
   expect(unknown.stderr.toString()).toContain("unknown case id(s) no-such-case");
