@@ -78,6 +78,16 @@
       "pluginName": "example-skills",
       "installedAt": "2026-11-20T21:42:16.146Z",
       "updatedAt": "2026-11-20T21:42:16.146Z"
+    },
+    "modern-web-guidance": {
+      "source": "GoogleChrome/modern-web-guidance",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/GoogleChrome/modern-web-guidance.git",
+      "commit": "2b4aa13a72dd47cd135b06ce5abfccd92e19b24f",
+      "skillPath": "skills/modern-web-guidance/SKILL.md",
+      "skillFolderHash": "94cd548883b7cd735ee0d2bdd723c68a212a0933",
+      "installedAt": "2026-11-30T14:52:40.330Z",
+      "updatedAt": "2026-11-30T14:52:40.330Z"
     }
   },
   "dismissed": {
