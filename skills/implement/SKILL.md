@@ -20,12 +20,22 @@ Model roles and harness mapping are fixed: see [harness.md](../review-round/harn
 
 With `send`/`stop`, the user is away: build on your recommended default and append the question, options, recommendation, default, and evidence to `$dir/decisions.md` (`dir=$(git rev-parse --path-format=absolute --git-common-dir)/review/<branch>`). `review-round` prints it at the end, and `send` asks before merging while it exists. Ask immediately only when a default is unsafe (spends money, changes security or public interface, deletes data, irreversible migration, or ambiguous goal).
 
+### Journal
+
+On GitHub, a ticket's parent issue is the journal sessions share across machines; the repo's journal rules in `AGENTS.md` set the comment format and the shared resources to claim.
+
+- **Read** (step 1): each ticket's parent thread (`gh issue view <parent> --comments`) for claims, blockers, and lessons that change the plan.
+- **Start** (step 4, once the branch exists): comment on the parent: ticket, branch, `hostname`, shared resources taken.
+- **Blocked**: when a ticket blocks, comment on its parent: what blocks, what was tried, what unblocks it.
+- **Lessons**: append implementers' `learned` lines to `$dir/lessons.md` of the ticket's branch, where `review-round` promotes the durable ones into the docs before merge.
+- **Finish** (step 10): comment on the parent: PR opened, lessons so far. `review-round`'s hand-over posts the merged comment.
+
 ## Steps
 
-1. Read the tickets/spec and build the task graph (on GitHub: `bun ~/.agents/skills/implement/plan-graph.ts <owner/repo> <issue>...`). Record `git -C <main-checkout> status --porcelain` as baseline.
+1. Read the tickets/spec and their parent threads ([Journal](#journal)), and build the task graph (on GitHub: `bun ~/.agents/skills/implement/plan-graph.ts <owner/repo> <issue>...`). Record `git -C <main-checkout> status --porcelain` as baseline.
 2. *(Optional)* Dispatch an exploration subagent to save shared markdown notes outside the repo for implementers.
 3. Run the [plan critique](../review-round/harness.md#model-roles) on the tickets, spec, and task graph unless a peer already reviewed this version (for a single ticket, a clean cold read recorded by `/scout` on this version counts; multi-ticket specs still critique the combined spec and task graph on GPT-6.2 Astra). Resolve each objection before implementing.
-4. Create the worktree and branch:
+4. Create the worktree and branch, then post the [Journal](#journal) start comment:
    - **One ticket**: a feature branch; the implementer works on it directly.
    - **Spec shape**:
      - **Stacked PRs** (preferred when the spec exceeds the repo's PR size limit, e.g. ~3,000 lines, or combines migrations, engine, and UI): one branch and draft PR per ticket (or split backend/frontend if one ticket exceeds the limit), each targeting the previous branch and landing with merge commits, never squash (squashing a stack drops the upper PRs' changelog entries or replays lower PRs' changes in the next diff), following the repo's stack doc (e.g. `docs/agents/pr-stacks.md`) for merge order when present, otherwise top down. Pipeline **implementation** of ticket N+1 in parallel while PR N runs `review-round`; wait until PR N stabilizes shared contracts/schema before starting `review-round` on PR N+1, and check base drift before launching any container or stack build.
@@ -35,7 +45,8 @@ With `send`/`stop`, the user is away: build on your recommended default and appe
    - works with absolute paths under its worktree (file tools resolve relative paths against the main checkout) and runs the repo's frozen install before its first commit so hooks work;
    - builds via `tdd`, typechecking each slice, runs static checks (lint, formatter, static analysis per `AGENTS.md`) on every changed module, and satisfies the repo's review checklist before reporting done;
    - fixes defects on touched paths and small local adjacent ones, reporting anything needing a product decision;
-   - on the spec shape, merges the integration branch tip into its branch before reporting done.
+   - on the spec shape, merges the integration branch tip into its branch before reporting done;
+   - reports `learned` lessons with its result (as in `review-round`'s fixer contract).
 
    After each wave, re-check `git -C <main-checkout> status --porcelain`; move any stray edit not in baseline into its owning worktree and restore the main checkout.
 6. *(Spec shape)* Merge each finished ticket with a merger subagent, then dispatch newly unblocked frontier tickets.
@@ -45,7 +56,7 @@ With `send`/`stop`, the user is away: build on your recommended default and appe
    - Check [Land](../review-round/handover.md#land) step 1's base listing and merge the base first if any touched file moved on base.
    - Run `bun $gate prepare 0 --base <base>` and `bun $gate brief 0`, then build the brief and launch/clean up any `verify-<app>` stack per `review-round`'s [Verify](../review-round/SKILL.md#1-verify) and [Verifier](../review-round/SKILL.md#verifier) rules (include a progress file for multi-minute runs; keep unreachable states out of `verify-0.json` and list them as `not verified` in the hand-off table so `review-round` can reuse `verify-0.json`).
    - Loop until `bun $gate verify 0` prints `green` (or `green (known failure on base: …)`) and `verify-0.json`'s `tree` equals `bun $gate tree`. Before any rerun, archive with `bun $gate attempt 0`, re-run `prepare 0` (if code changed) and `brief 0`.
-10. Commit to the branch. Rewrite any draft PR body with the `pr` skill, copying the scouted ticket's acceptance criteria, expected values, hostile states, scope/non-goals, and `Closes #…` lines verbatim (never summarize them away), because `review-round` hands the PR body to reviewers as `<intent>`. Keep the PR in draft—only `review-round` marks it ready. Without a PR, resolve tickets per the tracker and report the branch.
+10. Commit to the branch. Rewrite any draft PR body with the `pr` skill, copying the scouted ticket's acceptance criteria, expected values, hostile states, scope/non-goals, and `Closes #…` lines verbatim (never summarize them away), because `review-round` hands the PR body to reviewers as `<intent>`. Keep the PR in draft—only `review-round` marks it ready. Post the [Journal](#journal) finish comment. Without a PR, resolve tickets per the tracker and report the branch.
 11. Remove per-ticket subagent worktrees; keep the feature/integration worktree for `review-round`.
 12. With an `End`, run `review-round` with `#<PR> <End>` in this turn once step 10 is committed and pushed (with fast static checks and focused tests passing from steps 5/8). Its reviewers see `decisions.md` as recorded open decisions. Place the acceptance table below in the final loop message, reading each row's revision/status from the `verify-N.json` matching the delivered `tree`.
 

@@ -10,7 +10,7 @@ Verify → review → fix rounds on a PR (e.g. `/review-round #42 5`). The skill
 
 - **Args**: `#PR` (or URL; defaults to current branch's PR), bare `M` = max rounds (default `5`; a PR always takes `#`), `End` = `send` (merge when ready), `stop` (ready + green checks), or default `ask`. Only the user's invocation sets `End`.
 - **Roles & harness**: fixed across Claude Code, Codex, and T3 Code—see [harness.md](harness.md#model-roles). Opus 5.5 writes all fixes (medium for red/minor/CI/merge, high for findings); GPT-6.2 Astra (medium) reviews R1 slices touching a sensitive surface and re-checks `critical` fixes; GPT-6.2 Sol handles R1 correctness of other source slices (high), verification, test/doc-only slices, standard security slices and other R2+ re-reviews (medium), and same-defect judgments (low); `gate.ts` computes every verdict. Stop at preflight if Opus subagents cannot run ([harness.md](harness.md#harness-operations)).
-- **Fixer contract**: every fixer brief (red, findings, minor pass) requires running the repo's fast static and mechanical checks on touched modules (per `AGENTS.md`, e.g. `gates.sh --dry-run` and `check -x test -x postgresTest -PstaticCheckModules=...`), running long checks in the foreground to completion (with exit codes), returning compiling code that passes static checks, and replying `{"fixed":[titles],"rejected":[{"file","line","title","reason"}]}` (save red/findings replies to `$p/fix.json`).
+- **Fixer contract**: every fixer brief (red, findings, minor pass) requires running the repo's fast static and mechanical checks on touched modules (per `AGENTS.md`, e.g. `gates.sh --dry-run` and `check -x test -x postgresTest -PstaticCheckModules=...`), running long checks in the foreground to completion (with exit codes), returning compiling code that passes static checks, and replying `{"fixed":[titles],"rejected":[{"file","line","title","reason"}],"learned":[lessons]}` (save red/findings replies to `$p/fix.json`). A **lesson** is one line a later agent on this repo needs and cannot find by looking (a gotcha, an environment trap, a rule the code does not state); `learned` is `[]` when there is none.
 - **State**: shared across worktrees in `dir=$(git rev-parse --path-format=absolute --git-common-dir)/review/<branch>`. Re-resolve context every round; never carry findings in memory.
 - **Gate** (`gate=~/.agents/skills/review-round/gate.ts`, header documents every command): prints `converged` (latest round on current tree is green with 0 critical/major) or `stalled` (same-defect repeat, 3-round file hotspot, post-resume non-decreasing majors, or runaway diff bloat, written to `$dir/stall.json`). Never edit state files (`verify-N.json`, `round-N.json`, `status`) yourself—only the verifier writes `verify-N.json` and `gate.ts` writes the rest.
 
@@ -151,7 +151,18 @@ Append every `decision:` rejection to `$dir/decisions.md` (delivered once at the
 ## 4. Record
 
 1. If working tree changed: `git add -A && git commit -m "chore(review): round N" && git push`.
-2. Run `bun $gate record $N --fix "$p/fix.json"` (omit `--fix` if no fixer ran). Copy its `Round N: …` line verbatim into your reply, then run `bun $gate`.
+2. Run `bun $gate record $N --fix "$p/fix.json"` (omit `--fix` if no fixer ran). Copy its `Round N: …` line verbatim into your reply.
+3. **Journal**: append the fixer's `learned` lines and any lesson you learned this round (a setup fix, a verifier block) to `$dir/lessons.md`. Then post the round comment on the PR, unless `gh pr view <number> --json comments --jq '.comments[].body' | rg -qF '<!-- review-round N -->'` finds it already posted:
+   ```markdown
+   <!-- review-round N -->
+   **Review round N**: `<Round N: … line>`
+   Reviewers: <slice model effort, one per slice, or none>
+   Fixed: <finding or failing check → commit short sha, one per line, or none>
+   Rejected: <finding: reason, one per line, or none>
+   Learned: <lessons, or none>
+   ```
+   Summarize and link commits or files; never paste secrets, personal data, payloads, or raw logs (the repo's journal rules in `AGENTS.md` win when present).
+4. Run `bun $gate`.
 
 ## Hand over
 

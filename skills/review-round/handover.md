@@ -30,7 +30,7 @@ Runs for Merge and for `stop` (which exits at step 4).
 3. **Base re-check**: repeat step 1's listing (base may have moved during CI); if any file overlaps, loop back to step 1.
 4. If `stop` → print `PR #<number> ready to merge: checks green on <head>` and stop.
 5. **Merge**: set `method=squash` for a standalone PR, `method=merge` (merge commit) for any PR in a stack (base is another PR's branch, or another PR targets this branch); a repo stack doc (e.g. `docs/agents/pr-stacks.md`) overrides both, and never rebase-merge. Capture `head=$(git -C "$wt" rev-parse HEAD)`, run [Worktree](#worktree), then merge from main checkout with `$method` per [harness.md](harness.md#harness-operations). Fast-forward main checkout (`git pull --ff-only`) if it is on the base branch.
-6. Comment what changed and how it was verified (last verify line, checks, scenarios) on each closed issue (`gh pr view <number> --json closingIssuesReferences`).
+6. Comment what changed and how it was verified (last verify line, checks, scenarios) on each closed issue (`gh pr view <number> --json closingIssuesReferences`). On each closed issue's parent (`gh issue view <n> --json parent`), post the finished comment: PR merged, resources released, lessons learned, and the docs in `$dir/promoted.md` (the repo's journal format in `AGENTS.md` wins when present).
 
 ## CI red
 
