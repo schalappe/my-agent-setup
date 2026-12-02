@@ -94,6 +94,36 @@ test("failuresCoveredByBase rejects a PR regression hiding behind a base flake",
   });
 });
 
+test("a rich-console Gradle log yields the same failures as the plain log of the same run", () => {
+  const esc = "\u001B";
+  const richLog = [
+    `${esc}[0K${esc}[1morg.apache.fineract.integrationtests.FixedDepositTest${esc}[m`,
+    `${esc}[0K${esc}[1m  Test ${esc}[22mtestPrematureClosure()${esc}[31m FAILED${esc}[31m (2.8s)${esc}[31m`,
+    `${esc}[0K${esc}[1m  Test ${esc}[22mtestAdjust()${esc}[32m PASSED${esc}[33m (1s)${esc}[m`,
+    `${esc}[0K${esc}[1morg.apache.fineract.integrationtests.RecurringDepositTest${esc}[m`,
+    `${esc}]0;gradle${esc}\\${esc}[0K${esc}[1m  Test ${esc}[22mtestWithdrawal()${esc}[31m FAILED${esc}[33m (1.5s)${esc}[31m`,
+  ].join("\n");
+  const plainLog = [
+    "org.apache.fineract.integrationtests.FixedDepositTest",
+    "  Test testPrematureClosure() FAILED (3.1s)",
+    "  Test testAdjust() PASSED (1.2s)",
+    "org.apache.fineract.integrationtests.RecurringDepositTest",
+    "  Test testWithdrawal() FAILED",
+  ].join("\n");
+  const expected = new Set([
+    "org.apache.fineract.integrationtests.FixedDepositTest > testPrematureClosure()",
+    "org.apache.fineract.integrationtests.RecurringDepositTest > testWithdrawal()",
+  ]);
+  expect(extractFailedTests(richLog)).toEqual(expected);
+  expect(extractFailedTests(plainLog)).toEqual(expected);
+  expect(failuresCoveredByBase(richLog, plainLog)).toEqual({ covered: true, newFailures: [] });
+  // Unstructured error lines are compared without color codes too.
+  expect(failuresCoveredByBase(`${esc}[31merror TS2345: type mismatch${esc}[m\n`, "error TS2345: type mismatch\n")).toEqual({
+    covered: true,
+    newFailures: [],
+  });
+});
+
 test("diffBloat and postResumeDivergence stall runaway loops", () => {
   expect(
     diffBloat([

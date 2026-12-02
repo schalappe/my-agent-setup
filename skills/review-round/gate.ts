@@ -734,6 +734,14 @@ export function baseRunRan(prRun: ExecRecord, baseRun: ExecRecord): boolean {
   return baseRun.seconds >= prRun.seconds * BASE_RUN_MIN_SHARE;
 }
 
+// Gradle's rich console wraps names in color and erase-line codes (CSI) and terminals may emit titles (OSC); a rich
+// PR log must yield the same failures as a plain base log of the same run, so both are compared without them.
+const ANSI_ESCAPE = /\u001B\[[0-?]*[ -/]*[@-~]|\u001B\][^\u0007\u001B]*(?:\u0007|\u001B\\)/g;
+
+function stripAnsi(line: string): string {
+  return line.replace(ANSI_ESCAPE, "");
+}
+
 // Extracts structured failures from common test/build logs: bun test, Gradle/JUnit (standard and test-logger plugin),
 // pytest, non-test Gradle task failures (SpotBugs, Checkstyle, compile), and gates.sh mechanical violations.
 export function extractFailedTests(logText: string): Set<string> {
@@ -744,7 +752,7 @@ export function extractFailedTests(logText: string): Set<string> {
   const junitFailed = new RegExp(String.raw`^([\w.$]+\s+>\s+.+?)\s+FAILED${duration}$`);
   const testLoggerFailed = new RegExp(String.raw`^Test\s+(.+?)\s+FAILED${duration}$`);
   for (const raw of logText.split(/\r?\n/)) {
-    const line = raw.trim();
+    const line = stripAnsi(raw).trim();
     const bun = /^\(fail\)\s+(.+?)(?:\s+\[\d+(?:\.\d+)?m?s\])?$/.exec(line);
     if (bun) {
       failed.add(bun[1]!.trim());
@@ -787,7 +795,7 @@ const ERROR_LINE = /\b(?:error|exception|failed)\b/i;
 function extractErrorLines(logText: string): Set<string> {
   const errors = new Set<string>();
   for (const raw of logText.split(/\r?\n/)) {
-    const line = raw.trim();
+    const line = stripAnsi(raw).trim();
     if (line && ERROR_LINE.test(line)) errors.add(line);
   }
   return errors;
