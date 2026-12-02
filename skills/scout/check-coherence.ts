@@ -5,16 +5,17 @@
 // Options:
 //   --record <file>           Save each visited issue's `updatedAt` (step 1 baseline).
 //   --check-snapshot <file>   Fail if any issue's live `updatedAt` moved since `--record` (step 6 guard).
-//   --draft <num>:<path>      Evaluate a local draft markdown file in place of `#<num>`'s live body (step 5).
+//   --draft <num>:<path>      Evaluate a local draft markdown file in place of `#<num>`'s live body (step 4).
+//   --all-ready               Also compare shared surfaces against every open `ready-for-agent` ticket (default: batch only).
 //
 // Hard errors (exit 1):
 //   - CONCURRENT_EDIT: live `updatedAt` moved since `--record`.
 //   - UNWIRED_BLOCKER: `blocked by #N` / `bloqué par #N` in prose missing from native `blocked_by`.
 //   - BACK_REFERENCE: `same as #N` / `as in #N` / `comme #N` delegating rules to another ticket.
 //
-// Advisory (printed for step 2 / step 5 review, does not fail the exit code):
-//   - SHARED_SURFACE: open `ready-for-agent` tickets referencing the same source/test/migration file
-//     in their Scout map with no native `blocked_by` ordering between them, ranked by overlap count.
+// Advisory (printed for step 2 / step 4 review, does not fail the exit code):
+//   - SHARED_SURFACE: tickets in the scouted batch (or all open `ready-for-agent` with `--all-ready`) referencing
+//     the same source/test/migration file in their Scout map with no native `blocked_by` ordering between them.
 import { $ } from "bun";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
@@ -36,6 +37,7 @@ let repo = "";
 const roots: number[] = [];
 let recordPath: string | null = null;
 let snapshotPath: string | null = null;
+let scanAllReady = false;
 const drafts = new Map<number, string>();
 
 for (let i = 0; i < args.length; i++) {
@@ -44,6 +46,8 @@ for (let i = 0; i < args.length; i++) {
     recordPath = args[++i] ?? null;
   } else if (arg === "--check-snapshot") {
     snapshotPath = args[++i] ?? null;
+  } else if (arg === "--all-ready") {
+    scanAllReady = true;
   } else if (arg === "--draft") {
     const spec = args[++i] ?? "";
     const sep = spec.indexOf(":");
@@ -66,7 +70,7 @@ for (let i = 0; i < args.length; i++) {
 
 if (!repo || roots.length === 0) {
   console.error(
-    "usage: check-coherence.ts <owner/repo> <issue>... [--record <file>] [--check-snapshot <file>] [--draft <num>:<path>]",
+    "usage: check-coherence.ts <owner/repo> <issue>... [--record <file>] [--check-snapshot <file>] [--draft <num>:<path>] [--all-ready]",
   );
   process.exit(2);
 }
@@ -151,7 +155,9 @@ async function visit(num: number): Promise<void> {
 }
 
 const [readyIssues] = await Promise.all([
-  api<Issue>(`issues?state=open&labels=${encodeURIComponent(READY_LABEL)}&per_page=100`),
+  scanAllReady
+    ? api<Issue>(`issues?state=open&labels=${encodeURIComponent(READY_LABEL)}&per_page=100`)
+    : Promise.resolve([] as Issue[]),
   Promise.all(roots.map((r) => visit(r))),
 ]);
 
@@ -167,6 +173,18 @@ for (const i of openReady) {
 }
 
 const hubFiles = new Set([...fileFreq.entries()].filter(([, c]) => c > MAX_HUB_TICKETS).map(([f]) => f));
+
+async function isIssueOpen(num: number): Promise<boolean> {
+  if (openReadyByNum.has(num)) return true;
+  const v = visited.get(num);
+  if (v) return v.issue.state === "open";
+  try {
+    const [issue] = await api<Issue>(`issues/${num}`);
+    return issue?.state === "open";
+  } catch {
+    return false;
+  }
+}
 
 if (recordPath) {
   const snapshot: Record<string, string> = {};
@@ -257,9 +275,7 @@ for (const entry of targets) {
   for (const blockerNum of extractProseBlockers(body)) {
     if (blockerNum === num) continue;
     if (entry.blockedBy.has(blockerNum)) continue;
-    const isOpenReady = openReadyByNum.has(blockerNum);
-    const isOpenVisited = visited.get(blockerNum)?.issue.state === "open";
-    if (isOpenReady || isOpenVisited) {
+    if (await isIssueOpen(blockerNum)) {
       errors.push(
         `[UNWIRED_BLOCKER] #${num} mentions "blocked by #${blockerNum}" in prose, but native blocked_by edge is missing`,
       );
@@ -277,12 +293,14 @@ for (const entry of targets) {
 
 overlaps.sort((a, b) => b.count - a.count || a.line.localeCompare(b.line));
 if (overlaps.length > 0) {
-  console.log(`Shared surfaces with open ${READY_LABEL} tickets (no blocked_by edge, ${overlaps.length} pair(s)):`);
+  const scopeLabel = scanAllReady ? `batch + open ${READY_LABEL} tickets` : "scouted batch";
+  console.log(`Shared surfaces within ${scopeLabel} (no blocked_by edge, ${overlaps.length} pair(s)):`);
   for (const o of overlaps) console.log(o.line);
 }
 
 if (errors.length === 0) {
-  console.log(`clean: 0 hard errors across ${targets.length} target(s) (${openReady.length} open ${READY_LABEL} scanned)`);
+  const scannedNote = scanAllReady ? ` (${openReady.length} open ${READY_LABEL} scanned)` : " (batch scope)";
+  console.log(`clean: 0 hard errors across ${targets.length} target(s)${scannedNote}`);
   process.exit(0);
 }
 

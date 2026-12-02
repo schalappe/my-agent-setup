@@ -47,4 +47,4 @@ What should happen after implementation, including relevant edge/error behavior.
 - “Update `path/to/file.ts` line 42” instead of naming a contract.
 - Acceptance criteria that say “works correctly”.
 - No out-of-scope section on a broad feature.
-- Multiple unrelated outcomes in one issue; split into tracer-bullet issues first.
+- Unrelated goals bundled past one agent session of work; keep cohesive work in one issue and split only when it exceeds one session.
