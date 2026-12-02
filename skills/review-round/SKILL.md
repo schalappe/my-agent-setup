@@ -36,10 +36,10 @@ Repeat up to `M` times: run steps 1–4 below, then `cd "$wt" && bun $gate`:
   - `converged` → if `$dir/minor-pass` is missing, run [minor-pass.md](minor-pass.md); else [hand over](handover.md).
   - `stalled` on `hotspot:` with no `$dir/stalls/` yet and rounds left in `M` → run [class fix](stopped.md#class-fix) without asking.
   - `stalled` otherwise → run [stopped loop](stopped.md#stopped-loop).
-- **Exit 1**: run next round.
+- **Exit 1**: run next round. When `gate` prints `review loop: reviews clean; run full verification next`, reviews have converged on the current tree—run the next round in **full** verification mode (heavy gates, integration/E2E suites, and live scenarios); since the tree did not change, `slice` will be empty and a green full verification converges immediately.
 - **Exit 2**: broken gate—print stderr and stop.
 
-The minor pass's follow-up round does not count toward `M`. Reaching `M` prints `review loop: capped after M rounds` and runs [stopped loop](stopped.md#stopped-loop). Any stop without hand-over runs [Release the stack](#release-the-stack) and [Decisions](#decisions).
+The final full-verification round after `reviews clean` and the minor pass's follow-up round do not count toward `M`. Reaching `M` prints `review loop: capped after M rounds` and runs [stopped loop](stopped.md#stopped-loop). Any stop without hand-over runs [Release the stack](#release-the-stack) and [Decisions](#decisions).
 
 ## Resolve context (every round)
 
@@ -56,10 +56,13 @@ tree=$(bun $gate tree)
 
 ## 1. Verify
 
-Green requires both repo checks and a live exercise (tests alone are not proof).
+Two modes keep review iterations fast while requiring full proof before convergence:
 
-1. **Checks**: find check commands from nearest `AGENTS.md`, package scripts, `Makefile`, `justfile`, or CI config (if none, live exercise alone decides).
-2. **Live exercise**: write 2–5 concrete scenarios with expected observable outcomes:
+- **Fast mode (default during review/fix rounds, until `gate` prints `review loop: reviews clean; run full verification next`)**: run `bun $gate brief $N --fast > "$p/verify.brief"`. Assign only fast checks (compile, static checks/linters/formatters on touched modules, focused unit tests, frontend `typecheck`/`lint`/`bun test`)—no heavy integration/Cargo/Cucumber suites and no live stack launch. The verifier writes `"mode": "fast"` in `verify-$N.json`. `gate.ts` never converges on a `fast` verification.
+- **Full mode (once reviews are clean, or when reusing a full `verify-0.json` on an unchanged tree)**: run `bun $gate brief $N > "$p/verify.brief"`. Green requires both full repo checks (`gates.sh`, `postgresTest`, domain Cucumber, etc.) and a live exercise (tests alone are not proof).
+
+1. **Checks**: find check commands from nearest `AGENTS.md`, package scripts, `Makefile`, `justfile`, or CI config (if none, live exercise alone decides). In fast mode, select only the fast static/unit subset; in full mode, select every required gate.
+2. **Live exercise** *(full mode only)*: write 2–5 concrete scenarios with expected observable outcomes:
    - **API/backend**: real service + real dev DB, real requests, assert responses and DB state.
    - **UI**: real browser via Playwright ([verifier.md](verifier.md)). Any hand-written UI file change requires ≥ 1 passing `surface: "browser"` scenario (`gate.ts brief` prints this requirement).
    - **CLI/library**: real command or throwaway script on the changed path.

@@ -744,3 +744,40 @@ test("needsSecurityReview skips slices containing only tests, fixtures, or docs"
   expect(needsSecurityReview(["requirements.txt"])).toBe(true);
   expect(needsSecurityReview(["package.json"])).toBe(true);
 });
+
+test("fast mode skips UI browser requirement during review rounds, never converges, and prompts full verification once clean", () => {
+  expect(
+    convergedRound([{ tree: "t1", majors: [], verify: "green", mode: "fast" }], "t1"),
+  ).toBeUndefined();
+  expect(
+    convergedRound(
+      [
+        { tree: "t1", majors: [], verify: "green", mode: "fast" },
+        { tree: "t1", majors: [], verify: "green", mode: "full" },
+      ],
+      "t1",
+    )?.mode,
+  ).toBe("full");
+
+  const { root, repo, dir, git, gate, mustGate } = gateRepo();
+  try {
+    writeFileSync(`${repo}/App.tsx`, "export const App = () => <div />;\n");
+    git("add", "App.tsx");
+    git("commit", "-qm", "ui change");
+    mustGate("prepare", "1", "--base", "main");
+    const fastBrief = mustGate("brief", "1", "--fast");
+    expect(fastBrief).toContain('Mode: fast');
+    expect(fastBrief).not.toContain('surface "browser"');
+    const head = git("rev-parse", "HEAD").trim();
+    const tree = mustGate("tree").trim();
+    writeFileSync(`${dir}/verify-1.json`, JSON.stringify({ head, tree, mode: "fast", checks: [], scenarios: [] }));
+    expect(mustGate("verify", "1").trim()).toBe("green");
+    writeFileSync(`${dir}/round-1/slices`, "");
+    expect(mustGate("record", "1")).toContain("[fast]");
+    const v1 = gate();
+    expect(v1.exit).toBe(1);
+    expect(v1.out).toContain("reviews clean; run full verification next");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 60_000);

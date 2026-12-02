@@ -30,13 +30,14 @@ cd <worktree> && bun ~/.agents/skills/review-round/gate.ts exec <round> -- '<com
 Write the verify file once at the end (the gate reads only this file):
 
 ```json
-{"head": "abc1234…", "tree": "9f3e…",
+{"head": "abc1234…", "tree": "9f3e…", "mode": "full",
  "checks": [{"command": "bun test", "exit": 0, "seconds": 41},
             {"command": "cd backend && make integration-test", "exit": 0, "seconds": 1380, "carried_from": 1}],
  "scenarios": [{"name": "POST /orders returns 201", "result": "pass", "surface": "api", "seconds": 12},
                {"name": "Export empty month", "result": "blocked", "surface": "api", "reason": "dev DB unreachable"}]}
 ```
 
+- `mode` (optional, default `"full"`): set `"fast"` when the brief specifies `Mode: fast` (fast static/unit checks only, `scenarios: []`); omit or set `"full"` for full verification.
 - `checks`: each executed check with exact `command`, integer `exit` (matching latest exec record), optional `seconds` (≥ 0). Omit checks that did not run.
 - `scenarios`: `name`, `result` (`pass` | `fail` | `blocked`), optional `surface` (`browser` | `api` | `cli`), `reason`, `seconds`.
 - `carried_from` (≥ 0) or `carried_from_attempt` (≥ 1): mutually exclusive, only for entries listed as carried by the brief, copied verbatim. Never write `reused_from` (gate-only).

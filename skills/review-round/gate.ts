@@ -133,9 +133,10 @@ export type Diverging = { diverging: string; rounds: string[]; counts: number[] 
 type StallEntry = Repeat | Hotspot | Bloat | Diverging;
 type Judgment = { same: boolean; reason: string };
 type Carry = { carried_from?: number; carried_from_attempt?: number };
+type VerifyMode = "fast" | "full";
 type Check = Carry & { command: string; exit: number; seconds?: number };
 type Scenario = Carry & { name: string; result: "pass" | "fail" | "blocked"; surface?: string; reason?: string; seconds?: number };
-type Verify = { head: string; tree: string; checks: Check[]; scenarios: Scenario[]; reused_from?: number };
+type Verify = { head: string; tree: string; mode?: VerifyMode; checks: Check[]; scenarios: Scenario[]; reused_from?: number };
 export type ExecRecord = { command: string; cwd: string; head: string; tree?: string; base?: boolean; pid: number; exit?: number; seconds?: number; log: string };
 type Numbered = { k: number; record: ExecRecord };
 export type ReviewFinding = { severity: string; file: string; line: number; title: string; why: string; fix: string; trigger: string; pre_existing: boolean };
@@ -303,6 +304,7 @@ export function verifyProblem(value: unknown): string | undefined {
   if (!isObject(value)) return "the file must hold a JSON object";
   if (!isString(value.head)) return "head must be a string (git rev-parse HEAD)";
   if (!isString(value.tree)) return "tree must be a string (gate.ts tree)";
+  if (value.mode !== undefined && value.mode !== "fast" && value.mode !== "full") return 'mode must be "fast" or "full"';
   if (value.reused_from !== undefined && !isCount(value.reused_from, 0)) return "reused_from must be a round number of 0 or more";
   if (!Array.isArray(value.checks)) return "checks must be an array";
   if (!Array.isArray(value.scenarios)) return "scenarios must be an array";
@@ -409,12 +411,12 @@ async function roundNumstat(dir: string, round: string, tree: string): Promise<{
   return { numstat: diff.text().split("\0").filter(Boolean).join("\n") };
 }
 
-function verifyResult({ checks, scenarios }: Verify, ui: boolean, known: string[]): Outcome {
+function verifyResult({ checks, scenarios, mode }: Verify, ui: boolean, known: string[]): Outcome {
   const failing = checks.some((check) => check.exit !== 0 && !known.includes(check.command));
   if (failing || scenarios.some((scenario) => scenario.result === "fail")) return { result: "red" };
   const blocked = scenarios.find((scenario) => scenario.result === "blocked");
   if (blocked) return { result: "blocked", reason: `scenario blocked: ${blocked.name}` };
-  if (ui && !scenarios.some((scenario) => scenario.surface === "browser" && scenario.result === "pass"))
+  if (ui && mode !== "fast" && !scenarios.some((scenario) => scenario.surface === "browser" && scenario.result === "pass"))
     return { result: "blocked", reason: "the diff changes UI files but no passing scenario has surface \"browser\"" };
   return { result: "green", known };
 }
@@ -954,7 +956,7 @@ function passingEntries(verify: Verify): (Check | Scenario)[] {
 
 // The mechanical part of round N's verifier brief (text) and what the skill judges before it appends its own part
 // (judge): the checks and scenarios, the stack line, and, after a green round K, which of its entries to carry.
-async function brief(round: number): Promise<{ text: string; judge: string }> {
+async function brief(round: number, fast = false): Promise<{ text: string; judge: string }> {
   const dir = await stateDir();
   const roundDir = `${dir}/round-${round}`;
   const current = await tree();
@@ -967,11 +969,13 @@ async function brief(round: number): Promise<{ text: string; judge: string }> {
     `Journeys directory: ${journeysDir}/`,
     `Verify file: ${dir}/verify-${round}.json, written in the contract above.`,
   ];
+  if (fast)
+    text.push(`Mode: fast — write \`"mode": "fast"\` in verify-${round}.json. Run only the assigned fast checks (compile, static checks, focused unit tests); skip heavy integration/E2E suites and live stack scenarios (those run once after reviews converge).`);
   if (existsSync(`${roundDir}/base`))
     text.push(`Base: ${(await Bun.file(`${roundDir}/base`).text()).trim()} (the merge-base), for the base run of a check that fails after its rerun.`);
   const diff = await roundNumstat(dir, String(round), current);
   if ("unknown" in diff) throw new Error(diff.unknown);
-  if (await changesUi(diff.numstat)) text.push(UI_BRIEF_LINE);
+  if (!fast && (await changesUi(diff.numstat))) text.push(UI_BRIEF_LINE);
   text.push(
     journeys.length > 0
       ? `Journeys from earlier runs; rerun the one of each assigned scenario instead of writing a new one:\n${journeys.map((name) => `- ${journeysDir}/${name}`).join("\n")}`
@@ -995,6 +999,8 @@ async function brief(round: number): Promise<{ text: string; judge: string }> {
     if (!existsSync(`${dir}/verify-${k}.json`)) continue;
     const { result, verify } = await readVerify(dir, String(k));
     if (result !== "green") continue;
+    // A full verification carries only from an earlier full verification, never from a fast review-only check.
+    if (!fast && verify.mode === "fast") continue;
     const root = await toplevel();
     const diff = await $`git diff --name-only ${verify.tree} ${current}`.cwd(root).nothrow().quiet();
     const changed = diff.exitCode === 0 ? diff.text().trim() || "(none)" : `(tree ${verify.tree} is gone: carry nothing, rerun everything)`;
@@ -1185,6 +1191,7 @@ async function record(round: string, fixPath: string | undefined): Promise<strin
     round: Number(round),
     head: verify.head,
     tree: verify.tree,
+    ...(verify.mode ? { mode: verify.mode } : {}),
     diff,
     ...reviewed,
     fixed: fix.fixed.length,
@@ -1192,19 +1199,21 @@ async function record(round: string, fixPath: string | undefined): Promise<strin
     commit: head !== verify.head ? head : null,
   };
   await Bun.write(`${dir}/round-${round}.json`, `${JSON.stringify(body, null, 2)}\n`);
-  return `Round ${round}: verify=${describeOutcome(outcome)} findings=${body.findings} major=${body.majors.length} fixed=${body.fixed} rejected=${body.rejected.length} minor=${body.minor.length} pre-existing=${body.pre_existing.length} diff=${describeDiff(diff, first)}`;
+  const modeTag = verify.mode === "fast" ? " [fast]" : "";
+  return `Round ${round}: verify=${describeOutcome(outcome)}${modeTag} findings=${body.findings} major=${body.majors.length} fixed=${body.fixed} rejected=${body.rejected.length} minor=${body.minor.length} pre-existing=${body.pre_existing.length} diff=${describeDiff(diff, first)}`;
 }
 
-type CheckedRound = Round & { name: string; verify: Outcome["result"]; diff?: DiffSize };
+type CheckedRound = Round & { name: string; verify: Outcome["result"]; mode: VerifyMode; diff?: DiffSize };
 
 const roundNumber = (round: { name: string }): string => round.name.slice("round-".length, -".json".length);
 
-// The latest recorded round on the current tree, when it is green with no critical/major finding. That exact code was
-// verified and reviewed clean, so a later round on other code (a follow-up commit since reverted) does not undo it;
-// a later round on the same tree (red, blocked, or with a major) is a newer judgment of that code and wins.
-export function convergedRound<T extends { tree: string; majors: unknown[]; verify: string }>(rounds: T[], current: string): T | undefined {
+// The latest recorded round on the current tree, when it is green with no critical/major finding and a full
+// verification (never mode "fast"). That exact code was verified and reviewed clean, so a later round on other code
+// (a follow-up commit since reverted) does not undo it; a later round on the same tree (red, blocked, or with a major)
+// is a newer judgment of that code and wins.
+export function convergedRound<T extends { tree: string; majors: unknown[]; verify: string; mode?: VerifyMode }>(rounds: T[], current: string): T | undefined {
   const latestOnTree = rounds.filter((round) => round.tree === current).at(-1);
-  if (latestOnTree?.verify !== "green" || latestOnTree.majors.length > 0) return undefined;
+  if (latestOnTree?.verify !== "green" || latestOnTree.majors.length > 0 || latestOnTree.mode === "fast") return undefined;
   return latestOnTree;
 }
 
@@ -1278,7 +1287,7 @@ async function readRounds(dir: string): Promise<CheckedRound[]> {
       const failed = (await judgeReviews(dir, name.slice("round-".length, -".json".length))).filter((review) => review.problem);
       if (failed.length > 0)
         throw new Error(`${name} was recorded without a proven review: ${failed.map((review) => review.summary).join("; ")}`);
-      return { ...round, name, verify: result };
+      return { ...round, name, verify: result, mode: verify.mode ?? "full" };
     }),
   );
 }
@@ -1286,7 +1295,7 @@ async function readRounds(dir: string): Promise<CheckedRound[]> {
 // The verdict, and for `converged` the round file it converged on when the round files identify one (convergedRound).
 // A cached converged status written by an older gate may name none: its rounds no longer prove green under today's
 // rules, and `ready` then reads the latest round file, as that gate did.
-type Verdict = { result?: "converged" | "stalled"; convergedOn?: string };
+type Verdict = { result?: "converged" | "stalled"; convergedOn?: string; needsFullVerify?: boolean };
 
 async function verdict(): Promise<Verdict> {
   const dir = await stateDir();
@@ -1314,9 +1323,12 @@ async function verdict(): Promise<Verdict> {
   const latest = green.at(-1);
   if (!latest || rounds.at(-1) !== latest) return {};
 
-  // Converged is only for the code that was reviewed (above): a clean round whose fixes changed the code is
-  // verified and reviewed by one more round. Stalled is about the history, so fixes since don't matter.
-  if (latest.majors.length === 0) return {};
+  // Converged is only for the code that was reviewed and fully verified (above): a clean round whose fixes changed the
+  // code, or a clean fast-verified round awaiting its final full verification, continues to one more round.
+  if (latest.majors.length === 0) {
+    const needsFullVerify = latest.tree === current && latest.mode === "fast";
+    return needsFullVerify ? { needsFullVerify: true } : {};
+  }
   const earlier = green.slice(0, -1).flatMap((round) =>
     round.majors.map((finding) => ({
       finding,
@@ -1491,7 +1503,9 @@ if (import.meta.main) {
       process.exit(0);
     }
     if (command === "brief") {
-      const { text, judge } = await brief(Number(roundArg(args[0], "brief <round number>")));
+      const fast = args[1] === "--fast";
+      if (args[1] !== undefined && !fast) throw new Error("usage: gate.ts brief <round number> [--fast]");
+      const { text, judge } = await brief(Number(roundArg(args[0], "brief <round number> [--fast]")), fast);
       console.log(text);
       console.error(judge);
       process.exit(0);
@@ -1542,8 +1556,11 @@ if (import.meta.main) {
       process.exit(resumed ? 0 : 1);
     }
     if (command !== undefined) throw new Error(`unknown command ${command}`);
-    const { result } = await verdict();
-    if (!result) process.exit(1);
+    const { result, needsFullVerify } = await verdict();
+    if (!result) {
+      if (needsFullVerify) console.log("review loop: reviews clean; run full verification next");
+      process.exit(1);
+    }
     console.log(`review loop: ${result}`);
     if (result === "stalled") await printStall();
     process.exit(0);
