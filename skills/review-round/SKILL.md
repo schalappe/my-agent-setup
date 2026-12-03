@@ -1,14 +1,14 @@
 ---
 name: review-round
 description: "Use when the user asks to review-loop, auto-review, or run verify-review-fix rounds on a pull request until it is ready to merge."
-argument-hint: "[#PR] [max rounds, default 5] [send|stop]"
+argument-hint: "[#PR] [max rounds, default 5] [send|stop|full]"
 ---
 
 # Review rounds
 
 Verify → review → fix rounds on a PR (e.g. `/review-round #42 5`). The skill runs the loop itself—never wrap it in `/loop`.
 
-- **Args**: `#PR` (or URL; defaults to current branch's PR), bare `M` = max rounds (default `5`; a PR always takes `#`), `End` = `send` (merge when ready), `stop` (ready + green checks), or default `ask`. Only the user's invocation sets `End`.
+- **Args**: `#PR` (or URL; defaults to current branch's PR), bare `M` = max rounds (default `5`; a PR always takes `#`), `End` = `full` (merge with recommended defaults and auto-file untracked pre-existing and unfixed follow-up issues; does not change fast/full verification mode), `send` (merge when ready and no open decisions), `stop` (ready + green checks), or default `ask`. Only the user's invocation sets `End`.
 - **Roles & harness**: fixed across Claude Code, Codex, and T3 Code—see [harness.md](harness.md#model-roles). Opus 5.5 writes all fixes (medium for red/minor/CI/merge, high for findings); GPT-6.2 Astra (medium) reviews R1 slices touching a sensitive surface and re-checks `critical` fixes; GPT-6.2 Sol handles R1 correctness of other source slices (high), verification, test/doc-only slices, standard security slices and other R2+ re-reviews (medium), and same-defect judgments (low); `gate.ts` computes every verdict. Stop at preflight if Opus subagents cannot run ([harness.md](harness.md#harness-operations)).
 - **Fixer contract**: every fixer brief (red, findings, minor pass) requires running the repo's fast static and mechanical checks on touched modules (per `AGENTS.md`, e.g. `gates.sh --dry-run` and `check -x test -x postgresTest -PstaticCheckModules=...`), running long checks in the foreground to completion (with exit codes), returning compiling code that passes static checks, and replying `{"fixed":[titles],"rejected":[{"file","line","title","reason"}],"learned":[lessons]}` (save red/findings replies to `$p/fix.json`). A **lesson** is one line a later agent on this repo needs and cannot find by looking (a gotcha, an environment trap, a rule the code does not state); `learned` is `[]` when there is none.
 - **State**: shared across worktrees in `dir=$(git rev-parse --path-format=absolute --git-common-dir)/review/<branch>`. Re-resolve context every round; never carry findings in memory.
@@ -24,7 +24,7 @@ Verify → review → fix rounds on a PR (e.g. `/review-round #42 5`). The skill
   - Otherwise create `wt` at the repo `AGENTS.md` worktree path (else `<main-checkout>.worktrees/<branch>`): `git fetch origin "$branch"`, then `git worktree add "$wt" "$branch" && git -C "$wt" merge --ff-only origin/"$branch"` (or `--track -b "$branch" origin/"$branch"` if no local branch). Stop if fast-forward fails.
   - Record origin: `mkdir -p "$dir"`, write `created` to `$dir/worktree-created` if created here, else `[ -f "$dir/worktree-created" ] || echo existing > "$dir/worktree-created"`.
   - Run the repo's frozen install (for git hooks) and fresh-checkout bootstrap (codegen, local env files per `AGENTS.md`) in `wt`.
-- **End & tools**: `echo <ask|stop|send> > "$dir/end"`. Check `command -v bun`, `bun ~/.agents/skills/review-round/peer.ts --check`, `orchestrator_capabilities` under T3 (`codex` / `gpt-6.2-astra` and `gpt-6.2-sol`), and Opus subagent route. Under T3 Code, call `link_pull_request`.
+- **End & tools**: `echo <ask|stop|send|full> > "$dir/end"`. Check `command -v bun`, `bun ~/.agents/skills/review-round/peer.ts --check`, `orchestrator_capabilities` under T3 (`codex` / `gpt-6.2-astra` and `gpt-6.2-sol`), and Opus subagent route. Under T3 Code, call `link_pull_request`.
 
 From here on, start every shell call with `cd "$wt" &&` and set `peer`, `gate`, `dir`, `N`, `p`. Pass absolute paths under `wt` to all file tools and subagents.
 
@@ -176,7 +176,7 @@ On any stop (converged, stalled, capped, broken), before [Decisions](#decisions)
 
 On any stop, print `$dir/decisions.md` (if present) as closed questions with options, recommendation, built-in default, and evidence.
 
-Then print `$dir/pre-existing.md` (if present): keep `tracked: #<N>` links as-is, and draft one issue per untracked bug with `agent-ready-issue`. Untracked `known failure on base` checks are filed at [hand over](handover.md) even in `send` mode; other pre-existing findings are filed only if the user chooses so.
+Then print `$dir/pre-existing.md` (if present): keep `tracked: #<N>` links as-is, and draft one issue per untracked bug with `agent-ready-issue`. At [hand over](handover.md) (or stop in `full` mode): `full` files every untracked pre-existing bug and every unfixed new/follow-up defect (redesign/contract-change defects, `Known limits` open majors, or critical/major findings from a reverted minor pass, deduped against open issues); `send` files only untracked `known failure on base` checks and leaves other pre-existing findings drafted; `ask` and `stop` file only if the user chooses so.
 
 ## Measure noise
 

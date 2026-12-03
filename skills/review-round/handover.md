@@ -12,6 +12,7 @@ Final phase of [review-round](SKILL.md) (`wt`, `dir`, `gate`, `End` as set there
    - `ask` → one grouped multiple-choice question (only applicable options): Merge (on green CI, delete branch, fast-forward main checkout; recommended if no open decision); File drafted pre-existing issues (repo category label + `needs-triage`); Remove worktree `<wt>` (only if `$dir/worktree-created` is `existing`); None.
    - `stop` → [Land](#land) up to merge; keep the worktree.
    - `send` → if `$dir/decisions.md` exists, ask as for `ask`; otherwise choose Merge automatically, filing any untracked `known failure on base` in `$dir/pre-existing.md` (repo category label + `needs-triage`) while leaving other pre-existing findings drafted.
+   - `full` → choose Merge automatically even when `$dir/decisions.md` exists (accepting the recorded recommended defaults), and file every untracked entry in `$dir/pre-existing.md` plus every unfixed new/follow-up defect (redesign/contract-change defects, `Known limits` open majors, or critical/major findings from a reverted minor pass; leave cosmetic minors and `nit`s in the summary) with `agent-ready-issue`, repo category label + `needs-triage`, deduped against open issues.
 5. If Merge chosen → [Land](#land).
 6. If filing chosen → `gh issue create --assignee @me`.
 7. Run [Worktree](#worktree) if Merge didn't already and `End != stop`.

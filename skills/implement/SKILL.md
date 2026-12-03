@@ -2,11 +2,12 @@
 name: implement
 description: "Use when the user wants one ticket, or a spec and its tickets, implemented end to end through subagents."
 disable-model-invocation: true
+argument-hint: "<issue>... [max rounds, default 5] [send|stop|full]"
 ---
 
 Implement the named issue(s): one ticket, or a spec forming a **task graph** (blocking edges give a ready **frontier**). Each parent stands for all its open sub-issues at every depth; closed issues count as done; two or more open tickets use the **spec shape**.
 
-A trailing `send` or `stop` sets the `End` of `review-round`: continue past the draft PR through the review loop until ready to merge (`stop`) or merged (`send`), opening the draft PR at step 4 regardless of tracker. Only the user's invocation sets `End`. Fetch each reference and state its title before starting; ask if ambiguous. If no issue tracker is configured, tell the user to run `/setup-repo`.
+A trailing `[M] send|stop|full` sets `review-round`'s optional max rounds (bare integer `M`, default `5`; issues take `#` or a URL) and `End`: continue past the draft PR through the review loop until ready to merge (`stop`), merged when no open decisions remain (`send`), or merged with recommended defaults and auto-filed issues (`full`), opening the draft PR at step 4 regardless of tracker. Only the user's invocation sets `End`. Fetch each reference and state its title before starting; ask if ambiguous. If no issue tracker is configured, tell the user to run `/setup-repo`.
 
 ## Main is the conductor
 
@@ -18,7 +19,7 @@ Model roles and harness mapping are fixed: see [harness.md](../review-round/harn
 
 ### Decisions with an End
 
-With `send`/`stop`, the user is away: build on your recommended default and append the question, options, recommendation, default, and evidence to `$dir/decisions.md` (`dir=$(git rev-parse --path-format=absolute --git-common-dir)/review/<branch>`). `review-round` prints it at the end, and `send` asks before merging while it exists. Ask immediately only when a default is unsafe (spends money, changes security or public interface, deletes data, irreversible migration, or ambiguous goal).
+With `send`/`stop`/`full`, the user is away: build on your recommended default and append the question, options, recommendation, default, and evidence to `$dir/decisions.md` (`dir=$(git rev-parse --path-format=absolute --git-common-dir)/review/<branch>`). `review-round` prints it at the end; `send` asks before merging while it exists, while `full` merges with those recorded defaults. Ask immediately only when a default is unsafe (spends money, changes security or public interface, deletes data, irreversible migration, or ambiguous goal).
 
 ### Journal
 
@@ -58,7 +59,7 @@ On GitHub, a ticket's parent issue is the journal sessions share across machines
    - Loop until `bun $gate verify 0` prints `green` (or `green (known failure on base: …)`) and `verify-0.json`'s `tree` equals `bun $gate tree`. Before any rerun, archive with `bun $gate attempt 0`, re-run `prepare 0` (if code changed) and `brief 0`.
 10. Commit to the branch. Rewrite any draft PR body with the `pr` skill, copying the scouted ticket's acceptance criteria, expected values, hostile states, scope/non-goals, and `Closes #…` lines verbatim (never summarize them away), because `review-round` hands the PR body to reviewers as `<intent>`. Keep the PR in draft—only `review-round` marks it ready. Post the [Journal](#journal) finish comment. Without a PR, resolve tickets per the tracker and report the branch.
 11. Remove per-ticket subagent worktrees; keep the feature/integration worktree for `review-round`.
-12. With an `End`, run `review-round` with `#<PR> <End>` in this turn once step 10 is committed and pushed (with fast static checks and focused tests passing from steps 5/8). Its reviewers see `decisions.md` as recorded open decisions. Place the acceptance table below in the final loop message, reading each row's revision/status from the `verify-N.json` matching the delivered `tree`.
+12. With an `End`, run `review-round` with `#<PR> [M] <End>` (forwarding `M` when given) in this turn once step 10 is committed and pushed (with fast static checks and focused tests passing from steps 5/8). Its reviewers see `decisions.md` as recorded open decisions. Place the acceptance table below in the final loop message, reading each row's revision/status from the `verify-N.json` matching the delivered `tree`.
 
 ## Hand-off acceptance table
 
