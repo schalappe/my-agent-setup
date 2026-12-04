@@ -14,7 +14,7 @@ Scout is the only path to `ready-for-agent`. It takes any open ticket, whatever 
 
 Read the repo's `docs/agents/issue-tracker.md` and `docs/agents/triage-labels.md` first. They win over this skill. If either doc is missing, tell the user to run `/setup-repo`.
 
-The cold read (step 4) runs on GPT-6.2 Sol or Gemini 4 Neon per [model roles](../review-round/harness.md#model-roles). Check their route before step 1 via `orchestrator_capabilities` under T3 Code (`antigravity` / `gemini-4-neon` and the Sol route). If either route is unavailable, stop and tell the user; never fall back to another model family.
+The cold read (step 4) runs on GPT-6.2 Sol or Gemini 4 Neon per [model roles](../review-round/harness.md#model-roles). Check their route before step 1 via `orchestrator_capabilities` under T3 Code (`antigravity` / `gemini-4-neon` and the Sol route). If the Sol route is unavailable, stop and tell the user. If the Neon route is unavailable, use the [Neon fallback](../review-round/harness.md#gemini-4-neon-fallback).
 
 ## Outcomes
 

@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 // Runs one headless Codex peer agent through `codex exec`, with its own CLI and login and no proxy. The roles are
 // fixed: Claude Opus 5.5 writes all code and fixes; Gemini 4 Neon (via T3 Code) handles plan critiques, cross-ticket/
-// sensitive cold reads, and reviews of sensitive surfaces or critical fixes; GPT-6.2 Sol verifies and handles ordinary
-// reviews and light cold reads (medium or high, per harness.md), and judges same-defect pairs (low). The
-// peer never depends on which harness or session runs the skill.
+// sensitive cold reads, and reviews of sensitive surfaces or of critical fixes it raised; GPT-6.2 Sol verifies, handles
+// ordinary reviews and light cold reads (medium or high, per harness.md), stands in for Neon when it is unavailable,
+// and judges same-defect pairs (low). The peer never depends on which harness or session runs the skill.
 //
 //   bun peer.ts --check [--model MODEL]
 //       runs the peer once on a one-line prompt; prints `codex <model>` and exits 0, or says what failed and exits 1.
