@@ -8,7 +8,8 @@
 //           page per line, each `{ thread, items }`. Its commands are read like codex's: the first line of an item's
 //           text is the command, the rest its output. Its engine is the child thread's provider. A Pi child reads
 //           files through a `read` tool instead: a `dynamic_tool` item whose text is JSON `{ toolName, input, output }`
-//           (readPiTool).
+//           (readPiTool). An Antigravity (Gemini) child reads through `Read`, whose item text is JSON `{ toolName, input }`
+//           with no output (readAntigravityTool).
 // A file counts as opened only through a whole-file read: claude's Read, or a codex shell command whose program
 // prints files (cat, sed, nl, head, tail, …), its glob arguments matched as the shell would, or whose output holds a
 // file's whole text (`printed`, checked by the gate against each patch). Codex has no read tool, so its evidence is the
@@ -122,11 +123,16 @@ function readT3(pages: T3Page[]): Trace {
   }
   const tools = items.filter((item) => item.type === "dynamic_tool" && isString(item.text));
   for (const item of tools.filter((tool) => tool.status === "completed")) {
-    const read = readPiTool(item.text as string);
-    if (!read) continue;
-    opened.push(read.path);
-    fullReads.push(read);
-    printed.push(read.output);
+    const text = item.text as string;
+    const read = readPiTool(text);
+    if (read) {
+      opened.push(read.path);
+      fullReads.push(read);
+      printed.push(read.output);
+      continue;
+    }
+    const path = readAntigravityTool(text);
+    if (path) opened.push(path);
   }
   const answer = items.findLast(
     (item) => item.type === "assistant_message" && item.status === "completed" && isString(item.text),
@@ -271,6 +277,23 @@ export function readPiTool(text: string): FullRead | undefined {
   if ((offset != null && offset !== 1) || limit != null) return undefined;
   if (/Use offset=\d+ to continue/.test(call.output)) return undefined;
   return { path, output: call.output };
+}
+
+// The path of a whole-file read by Antigravity's `Read` tool, or undefined. Whole means no `StartLine`/`EndLine` range.
+// The trace keeps no output, so it opens the file only, as a codex `cat` does by its words: it never proves a full read
+// of a slice bundle (fullReads) or a file's text (printed).
+export function readAntigravityTool(text: string): string | undefined {
+  let call: unknown;
+  try {
+    call = JSON.parse(text);
+  } catch {
+    return undefined; // a cut item text: no proof
+  }
+  if (!isObject(call) || call.toolName !== "Read" || call.isError === true || !isObject(call.input)) return undefined;
+  const { StartLine, EndLine } = call.input;
+  if (StartLine != null || EndLine != null) return undefined;
+  const path = call.input.path ?? call.input.Path;
+  return isString(path) ? path : undefined;
 }
 
 // Whether a command printed `text` whole. An empty text proves nothing, since every output holds it.

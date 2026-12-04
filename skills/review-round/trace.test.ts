@@ -204,6 +204,31 @@ test("a Pi read tool's whole-file read opens the file and counts as a full read 
   expect(trace.toolCalls).toBe(2);
 });
 
+const agyRead = (position: number, input: Record<string, unknown>, status = "completed") => ({
+  position,
+  type: "dynamic_tool",
+  title: `Read ${input.path}`,
+  status,
+  text: JSON.stringify({ toolName: "Read", input }),
+});
+
+test("an Antigravity whole-file Read opens the file but proves no full read or printed text", () => {
+  const bundle = "/r/round-1/slice-A.patch";
+  const items = [
+    agyRead(1, { Path: "/w/a.ts", path: "/w/a.ts" }),
+    agyRead(2, { Path: bundle, path: bundle }),
+    agyRead(3, { Path: "/w/b.ts", path: "/w/b.ts", StartLine: 1, EndLine: 80 }),
+    agyRead(4, { Path: "/w/c.ts", path: "/w/c.ts" }, "failed"),
+    { position: 5, type: "dynamic_tool", title: "Read", status: "completed", text: '{"toolName":"Read","input":{"Pa' },
+    t3Answer(6),
+  ];
+  const trace = readTrace(JSON.stringify(t3Page(items, "completed", "antigravity")));
+  expect(trace.opened).toEqual(["/w/a.ts", bundle]);
+  expect(trace.fullReads).toEqual([]);
+  expect(trace.printed).toEqual([]);
+  expect(openedBundle(trace.fullReads, bundle, ["a.ts"])).toBe(false);
+});
+
 test("a partial, truncated, failed, or errored Pi read proves nothing, nor does codemode", () => {
   const items = [
     piRead(1, { path: "/w/a.ts", offset: 40 }, "x\n"),
