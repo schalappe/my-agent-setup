@@ -5,7 +5,7 @@
 // edit that loses recall or adds noise shows here before it costs a real loop.
 //
 // A case runs the real prompt (gate.ts REVIEW_TASK or securityTask(), through buildReviewPrompt) via peer.ts, on
-// GPT-6.2 Astra (medium) unless --model/--effort pick another reviewer to compare against the same cases, with its cwd set to a temp dir that holds only its patches and slice bundle, so bare repo-relative paths do
+// GPT-6.2 Sol (high) unless --model/--effort pick another reviewer to compare against the same cases, with its cwd set to a temp dir that holds only its patches and slice bundle, so bare repo-relative paths do
 // not land in the caller's repo. This is not a sandbox: `codex -s read-only` still lets the reviewer read paths outside it.
 // --dry-run builds every prompt without calling the peer. --list prints the cases.
 // Exit 0 = every case passed; 1 = some failed (their temp dir, trace included, is kept and printed); 2 = bad CLI or
