@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="dark" />
+<title>State machine audit — {{repo or scope}}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Anybody:wdth,wght@50..150,400..900&family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+  mermaid.initialize({
+    startOnLoad: true, theme: "base", securityLevel: "loose",
+    themeVariables: {
+      darkMode: true, background: "#101a2e", fontFamily: "Atkinson Hyperlegible, sans-serif", fontSize: "15px",
+      primaryColor: "#16223b", primaryTextColor: "#e4e9f2", primaryBorderColor: "#4a618f",
+      secondaryColor: "#1b2944", tertiaryColor: "#101a2e", lineColor: "#8fa3c7", textColor: "#e4e9f2",
+      actorBkg: "#16223b", actorBorder: "#4a618f", actorTextColor: "#e4e9f2", signalColor: "#c3cde0", signalTextColor: "#e4e9f2",
+      noteBkgColor: "#2a2312", noteTextColor: "#efd9a8", noteBorderColor: "#c9a45a",
+      labelBackground: "#101a2e", edgeLabelBackground: "#101a2e"
+    }
+  });
+</script>
+<style>
+  :root {
+    --ground: #0a1020;
+    --vault: #101a2e;
+    --vault-2: #15213a;
+    --line: #213050;
+    --ink: #e4e9f2;
+    --ink-2: #b2bcd0;
+    --ink-3: #8592ab;
+    --gold: #c9a45a;
+    --grave: #e07a63;
+    --grave-deep: #2a110c;
+    --moyen: #d4a54a;
+    --moyen-deep: #261b06;
+    --faible: #9aa8bf;
+    --faible-deep: #121a28;
+    --display: "Anybody", "Atkinson Hyperlegible", sans-serif;
+    --text: "Atkinson Hyperlegible", system-ui, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, monospace;
+    --gutter: clamp(20px, 5vw, 72px);
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--ground); scrollbar-color: #2b3c60 var(--ground); scroll-behavior: smooth; }
+  body { margin: 0; color: var(--ink); font: 400 16.5px/1.65 var(--text); font-variant-numeric: tabular-nums; }
+  ::selection { background: #3a5384; color: #fff; }
+  a { color: inherit; text-decoration-color: var(--gold); text-underline-offset: 3px; }
+  a:focus-visible, summary:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; border-radius: 2px; }
+  code, .mono { font-family: var(--mono); font-size: .86em; }
+  code { color: #e7cf9c; overflow-wrap: anywhere; }
+  .split > div, .low, .verdict > div, .note, .figure { min-width: 0; }
+  p { margin: 0 0 1em; }
+  .nw { white-space: nowrap; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 var(--gutter); }
+
+  /* ---------- first viewport ---------- */
+  .cover { position: relative; overflow: hidden; border-bottom: 1px solid var(--line);
+    background: radial-gradient(110% 90% at 88% 10%, #13203b 0%, var(--ground) 62%); }
+  .rosette { position: absolute; right: -300px; top: -240px; width: 960px; height: 960px; pointer-events: none; opacity: .85; }
+  .rosette path { fill: none; stroke-width: .6; }
+  .cover .wrap { position: relative; padding-top: clamp(48px, 8vh, 88px); padding-bottom: 56px; }
+  .meta { display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--ink-3); font-size: 14px; margin-bottom: 32px; }
+  .meta b { color: var(--ink-2); font-weight: 700; }
+  .seal { display: inline-flex; align-items: center; gap: 8px; color: var(--gold); font-weight: 700; }
+  .seal svg { width: 16px; height: 16px; }
+  h1 { font: 640 clamp(34px, 4.2vw, 52px)/1.08 var(--display); letter-spacing: -.015em; margin: 0; max-width: 20ch; text-wrap: balance; }
+  h1 em { font-style: normal; color: var(--gold); }
+  .lede { max-width: 64ch; font-size: 18px; color: var(--ink-2); margin: 22px 0 40px; }
+  .lede strong { color: var(--ink); font-weight: 700; }
+
+  .ledger { display: grid; grid-template-columns: repeat(13, 1fr); gap: 3px; margin-bottom: 12px; }
+  .ledger a { display: flex; align-items: center; height: 34px; padding: 0 9px; text-decoration: none;
+    font: 600 13px/1 var(--text); transition: filter .2s ease-out; }
+  .ledger a:hover { filter: brightness(1.12); }
+  .ledger .g { background: var(--grave); color: var(--grave-deep); }
+  .ledger .m { background: var(--moyen); color: var(--moyen-deep); }
+  .ledger .l { background: var(--faible); color: var(--faible-deep); }
+  .ledger a[data-tlc]::after { content: ""; width: 5px; height: 5px; margin-left: auto; border-radius: 50%; background: currentColor; opacity: .8; }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px 22px; font-size: 13.5px; color: var(--ink-3); }
+  .legend i { display: inline-block; width: 10px; height: 10px; margin-right: 7px; vertical-align: -1px; }
+  .legend .dot { border-radius: 50%; width: 6px; height: 6px; background: var(--ink-2); vertical-align: 1px; }
+
+  .verdict { display: grid; grid-template-columns: 1.15fr 1fr; gap: 3px; margin-top: 48px; }
+  .verdict > div { background: var(--vault); padding: 26px 28px; border-top: 2px solid var(--line); }
+  .verdict .first { border-top-color: var(--gold); }
+  .verdict h2 { font: 620 21px/1.25 var(--display); margin: 0 0 12px; }
+  .verdict p { color: var(--ink-2); }
+  .verdict ol { margin: 0; padding-left: 1.2em; color: var(--ink-2); }
+  .verdict li { margin-bottom: 8px; }
+  .verdict li b { color: var(--ink); font-weight: 700; }
+
+  /* ---------- severity section headings ---------- */
+  .band { padding: 80px 0 0; }
+  .band .wrap { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; padding-bottom: 18px;
+    background: linear-gradient(var(--line), var(--line)) center bottom / calc(100% - 2 * var(--gutter)) 1px no-repeat; }
+  .band h2 { font: 640 28px/1.1 var(--display); margin: 0; display: flex; align-items: center; gap: 12px; }
+  .band h2::before { content: ""; width: 12px; height: 12px; }
+  .band p { font-size: 15.5px; color: var(--ink-3); margin: 0; }
+  .band-g h2::before { background: var(--grave); }
+  .band-m h2::before { background: var(--moyen); }
+  .band-l h2::before { background: var(--faible); }
+
+  /* ---------- finding ---------- */
+  .finding { border-bottom: 1px solid var(--line); padding: 56px 0 52px; }
+  .f-head { display: grid; grid-template-columns: 96px 1fr; gap: 24px; align-items: start; }
+  .f-id { font: 640 40px/1 var(--display); letter-spacing: -.01em; padding-top: 2px; }
+  [data-sev="g"] .f-id { color: var(--grave); }
+  [data-sev="m"] .f-id { color: var(--moyen); }
+  [data-sev="l"] .f-id { color: var(--faible); }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .tag { font-size: 12.5px; font-weight: 700; padding: 2px 9px; border: 1px solid var(--line); color: var(--ink-3); }
+  [data-sev="g"] .tag.sev { border-color: var(--grave); color: var(--grave); }
+  [data-sev="m"] .tag.sev { border-color: var(--moyen); color: var(--moyen); }
+  [data-sev="l"] .tag.sev { border-color: var(--faible); color: var(--faible); }
+  .tag.proof { color: var(--ink-2); }
+  .finding h3 { font: 620 clamp(21px, 2vw, 26px)/1.25 var(--display); margin: 0; max-width: 40ch; text-wrap: balance; }
+  .machine { color: var(--ink-3); margin: 8px 0 0; font-size: 15px; }
+  .f-body { margin-left: 120px; margin-top: 32px; }
+
+  .tape-wrap { margin: 0 0 30px; }
+  .tape-label { font-size: 13.5px; color: var(--ink-3); margin-bottom: 8px; }
+  .tape { list-style: none; margin: 0; padding: 16px 14px; display: flex; flex-wrap: wrap; gap: 10px 0; align-items: stretch;
+    background: #d6d8dd; color: #171c28; font: 400 12.5px/1.45 var(--mono);
+    -webkit-mask: radial-gradient(circle at 6px 0, transparent 3.5px, #000 4px) top/12px 51% repeat-x, radial-gradient(circle at 6px 100%, transparent 3.5px, #000 4px) bottom/12px 51% repeat-x;
+            mask: radial-gradient(circle at 6px 0, transparent 3.5px, #000 4px) top/12px 51% repeat-x, radial-gradient(circle at 6px 100%, transparent 3.5px, #000 4px) bottom/12px 51% repeat-x; }
+  .tape li { display: flex; align-items: center; }
+  .tape li > div { padding: 7px 11px; border: 1px dashed #8a90a0; }
+  .tape li b { display: block; font-weight: 600; }
+  .tape li + li::before { content: ""; width: 24px; height: 12px; flex: none;
+    background: no-repeat center/16px 11px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 12'%3E%3Cpath d='M1 6h14M11 1.5 15.5 6 11 10.5' fill='none' stroke='%23171c28' stroke-width='1.6'/%3E%3C/svg%3E"); }
+  .tape li.bad > div { background: #f1c7bc; border: 1px solid #b4533e; color: #4a160b; }
+  .tape li.stuck > div { background: #efd9a8; border: 1px solid #a07a26; color: #3d2c06; }
+
+  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; margin-bottom: 30px; }
+  .split > div { background: var(--vault); padding: 20px 22px; }
+  .split h4, .note h4 { font: 700 12.5px/1.2 var(--text); text-transform: uppercase; letter-spacing: .08em; margin: 0 0 10px; color: var(--ink-3); }
+  .split .fix h4 { color: #9fc3e8; }
+  .split p { margin: 0; max-width: 60ch; }
+
+  .figure { background: var(--vault); border: 1px solid var(--line); padding: 20px; margin: 0 0 26px; overflow-x: auto; }
+  .figure .mermaid { margin: 0; display: flex; justify-content: center; }
+  .figure .mermaid svg { width: 100% !important; max-width: 100% !important; height: auto; max-height: 340px; }
+  .duo { display: grid; grid-template-columns: 1fr; gap: 3px; margin-bottom: 26px; }
+  .duo .figure { margin: 0; }
+  .note { background: var(--vault); padding: 20px 22px; font-size: 15px; color: var(--ink-2); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 32px; align-items: start; }
+  .note h4 { grid-column: 1 / -1; }
+  .note table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .note td { padding: 5px 6px 5px 0; border-bottom: 1px solid var(--line); }
+  .no { color: #f0a08c; font-weight: 700; }
+  .yes { color: #9fd0b8; font-weight: 700; }
+  .doors { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .doors div { padding: 10px; font-size: 13px; }
+  .doors .open { background: #22141a; outline: 1px solid #8f4a3c; }
+  .doors .shut { background: #11222a; outline: 1px solid #3f7d6c; }
+
+  .matrix { display: grid; grid-template-columns: 1.6fr 1fr 1fr; gap: 3px; font-size: 14px; margin-bottom: 26px; }
+  .matrix div { padding: 9px 12px; background: var(--vault); }
+  .matrix .h { font-weight: 700; color: var(--ink-3); background: transparent; padding-bottom: 4px; }
+  .matrix .ok { color: var(--ink-3); }
+  .matrix .bad { background: #2a1717; color: #f0a08c; font-weight: 700; }
+  .matrix .race { background: #2a2312; color: #e2c07a; font-weight: 700; }
+
+  .evidence { list-style: none; margin: 0 0 20px; padding: 0; font: 400 12px/1.6 var(--mono); color: var(--ink-3); }
+  .evidence li { padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+  .evidence li:last-child { border-bottom: 1px solid var(--line); }
+  .aside { font-size: 15px; color: var(--ink-2); border-top: 1px solid var(--line); padding-top: 16px; margin-bottom: 20px; }
+
+  details { border: 1px solid var(--line); }
+  summary { cursor: pointer; padding: 11px 16px; font-weight: 700; font-size: 15px; color: var(--ink-2); list-style: none; display: flex; align-items: center; gap: 10px; }
+  summary::-webkit-details-marker { display: none; }
+  summary::before { content: ""; width: 7px; height: 7px; border-right: 1.5px solid var(--gold); border-bottom: 1.5px solid var(--gold); transform: rotate(-45deg); transition: transform .2s; }
+  details[open] summary::before { transform: rotate(45deg); }
+  details pre { margin: 0; padding: 16px; background: #080d19; color: #c9d4e8; font: 400 12.5px/1.6 var(--mono); overflow-x: auto; border-top: 1px solid var(--line); }
+
+  .lows { display: grid; grid-template-columns: repeat(2, 1fr); gap: 3px; padding: 40px 0 56px; }
+  .low { background: var(--vault); padding: 22px 24px; }
+  .low .lid { font: 640 24px/1 var(--display); color: var(--faible); }
+  .low h3 { font: 620 18px/1.3 var(--display); margin: 10px 0 8px; }
+  .low p { font-size: 15px; color: var(--ink-2); margin: 0; }
+
+  .gaps { padding: 56px 0; border-top: 1px solid var(--line); }
+  .gaps h2, .inventory h2 { font: 640 28px/1.15 var(--display); margin: 0 0 24px; }
+  .gaps ol { columns: 2; column-gap: 48px; padding-left: 1.2em; margin: 0; color: var(--ink-2); }
+  .gaps li { break-inside: avoid; margin-bottom: 12px; }
+
+  .inventory { padding: 56px 0 80px; border-top: 1px solid var(--line); }
+  .table-scroll { overflow-x: auto; }
+  table.inv { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 860px; }
+  .inv th { text-align: left; font-weight: 700; color: var(--ink-3); padding: 10px 12px; border-bottom: 1px solid #3a4c72; }
+  .inv td { padding: 11px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .inv td:first-child { font-weight: 700; }
+  .inv .vars { font: 400 12px/1.5 var(--mono); color: var(--ink-3); }
+  .kind { font-size: 12px; font-weight: 700; padding: 2px 8px; white-space: nowrap; border: 1px solid var(--line); }
+  .kind.ex { color: var(--ink-2); }
+  .kind.im { color: var(--gold); border-color: #6b5a33; }
+  .spec { font: 400 12px/1.5 var(--mono); color: var(--ink-3); }
+  .spec.ok { color: #9fc3e8; }
+
+  footer { border-top: 1px solid var(--line); padding: 36px 0 60px; color: var(--ink-3); font-size: 14px; }
+  footer p { max-width: 80ch; }
+
+  @media (max-width: 860px) {
+    .ledger { grid-template-columns: repeat(13, minmax(22px, 1fr)); gap: 2px; }
+    .ledger a { font-size: 11px; padding: 0 3px; justify-content: center; }
+    .ledger a[data-tlc]::after { display: none; }
+    .verdict, .split, .duo, .lows, .note { grid-template-columns: 1fr; }
+    .f-head { grid-template-columns: 1fr; gap: 8px; }
+    .f-body { margin-left: 0; }
+    .gaps ol { columns: 1; }
+    .rosette { right: -560px; top: -360px; opacity: .5; }
+    .matrix { font-size: 13px; }
+  }
+</style>
+</head>
+<body>
+<!--
+  State machine audit report template ("verification ledger").
+  Copy this file to <tmpdir>/state-machine-audit-<timestamp>/report.html, then replace every {{placeholder}}
+  and repeat the marked blocks. Fill rules and patterns: HTML-REPORT.md next to this file. Delete this comment.
+-->
+<header class="cover">
+  <svg class="rosette" viewBox="-500 -500 1000 1000" aria-hidden="true"></svg>
+  <div class="wrap">
+    <div class="meta">
+      <span class="seal"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m6.5 10.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>{{TLC model-checked (tla2tools x.y) | Analytical trace — TLC not run}}</span>
+      <span><b>{{repo}}</b> · HEAD <span class="mono">{{short sha}}</span></span>
+      <span>{{date}} · read-only</span>
+    </div>
+    <h1>{{N}} defects in the state machines of <em>{{scope}}</em></h1>
+    <p class="lede">{{Two or three sentences: what holds, where the defects live (<strong>one bolded phrase</strong>), how many TLA+ models and counterexamples.}}</p>
+
+    <!-- one <a> per finding, ordered F1..Fn; class g|m|l = severity; data-tlc when TLC produced a counterexample; --i is unused but harmless -->
+    <nav class="ledger" aria-label="Findings by severity">
+      <a class="g" href="#f1" data-tlc>F1</a>
+      <a class="m" href="#f2">F2</a>
+      <a class="l" href="#f3">F3</a>
+    </nav>
+    <div class="legend">
+      <span><i style="background:var(--grave)"></i>{{High}} · {{n}}</span>
+      <span><i style="background:var(--moyen)"></i>{{Medium}} · {{n}}</span>
+      <span><i style="background:var(--faible)"></i>{{Low}} · {{n}}</span>
+      <span><i class="dot"></i>TLC counterexample</span>
+      <span>{{n}} machines inventoried · {{x}} explicit, {{y}} implicit</span>
+    </div>
+
+    <div class="verdict">
+      <div class="first">
+        <h2>Fix first: {{machine}}</h2>
+        <p>{{Why this one: invariant risk × blast radius, with links to its findings <a href="#f1">F1</a>.}}</p>
+      </div>
+      <div>
+        <h2>What it means for users</h2>
+        <ol>
+          <li><b>{{Concrete user or money impact}}</b> {{when it happens}}.</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</header>
+
+<!-- ===== one severity heading per non-empty level: band-g (High/Critical), band-m (Medium), band-l (Low) ===== -->
+<section class="band band-g"><div class="wrap">
+  <h2>{{High}}</h2>
+  <p>{{n}} findings. {{One line on what they share.}}</p>
+</div></section>
+
+<!-- ===== FINDING CARD (repeat). data-sev = g|m|l ===== -->
+<article class="finding" id="f1" data-sev="g"><div class="wrap">
+  <div class="f-head">
+    <div class="f-id">F1</div>
+    <div>
+      <div class="tags"><span class="tag sev">{{Severity}}</span><span class="tag">{{Category}}</span><span class="tag proof">{{Evidence tier}}</span></div>
+      <h3>{{Defect, stated as what happens}}</h3>
+      <p class="machine">{{Machine name, glossary term}}</p>
+    </div>
+  </div>
+  <div class="f-body">
+    <!-- counterexample tape: one <li> per trace step; last step li.bad (violation) or li.stuck (deadlock) -->
+    <div class="tape-wrap">
+      <div class="tape-label">TLC counterexample · specs/{{Machine}}.tla</div>
+      <ol class="tape">
+        <li><div><b>Init</b>{{var=value · var=value}}</div></li>
+        <li><div><b>{{Action}}</b>{{var=value}}</div></li>
+        <li class="bad"><div><b>{{Action}}</b>{{var=value}}<br/>{{Inv_Name}} violated</div></li>
+      </ol>
+    </div>
+    <div class="split">
+      <div><h4>Why it matters</h4><p>{{One or two sentences: user, data, or money impact.}}</p></div>
+      <div class="fix"><h4>Fix</h4><p>{{Make the machine explicit and enforce the invariant once, at the seam every writer passes.}}</p></div>
+    </div>
+    <!-- visual: one Mermaid figure, or a .duo (figure + .note), or a .matrix — see HTML-REPORT.md -->
+    <figure class="figure"><pre class="mermaid">
+flowchart LR
+  A["State A"] -->|guarded action| B["State B"]
+  B -.unguarded action.-> X["Contradictory state"]
+  classDef bad fill:#2a1717,stroke:#e07a63,color:#f6d3ca,stroke-width:1.5px;
+  classDef stuck fill:#2a2312,stroke:#d4a54a,color:#efd9a8,stroke-width:1.5px;
+  class X bad
+    </pre></figure>
+    <ul class="evidence">
+      <li>{{path/to/file.ext:line}} — {{what this line does}}</li>
+    </ul>
+    <details><summary>TLA+ spec and TLC command</summary>
+<pre>{{The action and invariant that matter}}
+
+$ cd specs &amp;&amp; java -cp ../tla2tools.jar tlc2.TLC {{Machine}}</pre></details>
+  </div>
+</div></article>
+
+<div class="wrap">
+  <!-- compact cards for minor findings without a trace (repeat .low) -->
+  <div class="lows">
+    <div class="low" id="f3"><div class="lid">F3</div><h3>{{Defect}}</h3><p>{{Evidence file:line, impact and fix in two sentences.}}</p></div>
+  </div>
+
+  <section class="gaps">
+    <h2>No test reaches these states</h2>
+    <ol>
+      <li>{{Reachable state or transition with no test}} ({{finding id}}).</li>
+    </ol>
+  </section>
+
+  <section class="inventory" id="inventory">
+    <h2>Inventory of the {{n}} machines</h2>
+    <div class="table-scroll">
+    <table class="inv">
+      <thead><tr><th>Machine</th><th>Kind</th><th>State variables</th><th>Mutated by</th><th>Concurrency</th><th>Check</th></tr></thead>
+      <tbody>
+        <!-- kind: <span class="kind ex">Explicit</span> or <span class="kind im">Implicit</span>; check: class "spec ok" when TLC ran -->
+        <tr><td><a href="#f1">{{Machine}}</a></td><td><span class="kind im">Implicit</span></td><td class="vars">{{vars}}</td><td>{{n}} · {{files}}</td><td>{{Concurrent / Single-writer}}</td><td class="spec ok">{{Machine}}.tla · TLC</td></tr>
+      </tbody>
+    </table>
+    </div>
+  </section>
+</div>
+
+<footer><div class="wrap">
+  <p>Specs and TLC output in <code>specs/</code>. Run a model: <code>cd specs &amp;&amp; java -cp ../tla2tools.jar tlc2.TLC &lt;Model&gt;</code>. {{How the inventory was built.}}</p>
+</div></footer>
+
+<script>
+  // Guilloché rosette (banknote security pattern): hypotrochoid rings, drawn once at load.
+  (() => {
+    const svg = document.querySelector(".rosette");
+    const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+    const rings = [[300, 35, 90, "#c9a45a", 0.32], [300, 45, 120, "#8ea8d6", 0.22], [260, 52, 70, "#c9a45a", 0.18], [180, 27, 60, "#8ea8d6", 0.25], [120, 15, 30, "#c9a45a", 0.22]];
+    for (const [R, r, d, color, opacity] of rings) {
+      for (let j = 0; j < 2; j++) {
+        const k = (R - r) / r, T = (2 * Math.PI * r) / gcd(R, r), rot = (j * Math.PI) / Math.floor(R / r), n = 1400;
+        let path = "";
+        for (let i = 0; i <= n; i++) {
+          const t = (T * i) / n, x = (R - r) * Math.cos(t) + d * Math.cos(k * t), y = (R - r) * Math.sin(t) - d * Math.sin(k * t);
+          path += `${i ? "L" : "M"}${(x * Math.cos(rot) - y * Math.sin(rot)).toFixed(1)},${(x * Math.sin(rot) + y * Math.cos(rot)).toFixed(1)}`;
+        }
+        const el = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        el.setAttribute("d", path + "Z");
+        el.setAttribute("stroke", color);
+        el.setAttribute("stroke-opacity", opacity);
+        svg.append(el);
+      }
+    }
+  })();
+</script>
+</body>
+</html>
