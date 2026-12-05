@@ -41,7 +41,7 @@ Long `gpt-6.2-sol` runs can terminate mid-turn with `codex_error_info: "cyber_po
 
 1. **Inspect first**: check `$p/exec/*.json` and `ps`. Detached `gate.ts exec` processes survive the abort—wait for them instead of killing or duplicating them.
 2. **Slim the retry**: move abuse/exploit probes into committed tests run through `gate.ts exec`, and list already-passing `$p/exec/*.json` records in the retry brief.
-3. **Frame the prompt**: dispatch a fresh `gpt-6.2-sol` verifier framed as authorized verification of our own app on a local disposable test stack. If it hits `cyber_policy` again, stop and report to the user (roles stay fixed).
+3. **Frame the prompt**: dispatch a fresh `gpt-6.2-sol` verifier framed as authorized verification of our own app on a local disposable test stack. If it hits `cyber_policy` again (or a Codex usage/quota limit), stop and report to the user (roles stay fixed to Opus, Neon, and Sol; for a security review slice, see [Neon fallback](#gemini-4-neon-fallback)).
 
 ## Harness operations
 
@@ -54,7 +54,7 @@ Long `gpt-6.2-sol` runs can terminate mid-turn with `codex_error_info: "cyber_po
 | Run another skill | `Skill` tool | Read that skill's `SKILL.md` and follow it | Same |
 | Ask the user | `AskUserQuestion` | Ask in reply and end turn | Same |
 | Long shell wait | `run_in_background`, end turn (under T3, follow with `t3_background_wait` once task id returns, then end turn) | `exec_command`, then `write_stdin` (empty, ≤ 5 min polls) until exit | Same |
-| Wait for PR checks | `gh pr checks <N> --watch` (under T3: use next column) | `link_pull_request`, `watch_pull_request`, end turn; on wake check `gh pr checks <N>`, end turn while running, `unwatch_pull_request` when done | `gh pr checks <N> --watch` |
+| Wait for PR checks | `gh pr checks <N> --watch` (under T3: use next column) | `link_pull_request`, `watch_pull_request`, end turn; on wake check `gh pr checks <N>`, end turn while running, `unwatch_pull_request` when done (deferred T3 tools: invoke via `tool_search` + `tool_call` when not declared directly) | `gh pr checks <N> --watch` |
 | Merge PR (`$method` from [Land](handover.md#land)) | `gh pr merge <N> --$method --match-head-commit "$head"` (`--delete-branch` if `wt` removed, else `git push origin --delete <branch>`) (under T3: use next column) | `pull_request_merge` with `method: "$method"` and `expectedHeadSha: "$head"` (delete remote branch if still present) | `gh pr merge <N> --$method --match-head-commit "$head"` (`--delete-branch` if `wt` removed, else `git push origin --delete <branch>`) |
 
 Use one background wait and its own completion signal—never a `sleep`/`until` polling loop or a second watcher task.
