@@ -3,7 +3,7 @@ name: branch-review
 description: "Use when the user wants a review of a branch, a PR, work-in-progress changes, or everything since a fixed point (\"review since X\")."
 ---
 
-Three-axis review of `git diff <fixed-point>...HEAD` through parallel peers ([model roles](../review-round/harness.md#model-roles)): GPT-6.2 Sol at `medium` for Standards and Spec, which compare the diff to written rules, and at `high` for Correctness, which has to reason about behavior:
+Three-axis review of `git diff <fixed-point>...HEAD` through parallel peers ([model roles](../review-round/harness.md#model-roles)): GPT-6.2 Sol at `medium` for every axis:
 
 - **Standards**: conformance to documented repo standards + Fowler smell baseline ([smells.md](smells.md)).
 - **Spec**: faithful implementation of the originating issue/spec (missing requirements, scope creep, wrong behavior).
@@ -33,12 +33,11 @@ Write `standards.prompt`, `spec.prompt`, and `correctness.prompt` in `d=$(mktemp
 - **Correctness**: spec path/contents (when present). Ask to check callers outside the diff (`git grep`), UI/read states (loading, empty, error, refused, forbidden), write failure paths (validation, partial success, retry, concurrency), dependency-bump changelogs/lockfiles, and condition-inversion mutations in a throwaway worktree of `HEAD` (removing it after). Zero findings is valid.
 
 Dispatch in parallel ([harness.md](../review-round/harness.md#harness-operations)):
-- **Under T3 Code**: `delegate_task` (`mode: "async"`) per axis on the Sol route (`reasoningEffort: "medium"` for `standards`/`spec`, `"high"` for `correctness`), reading `$d/<axis>.prompt` from repo root without editing tracked files. If an axis fails or `t3_thread_read(view: "activity")` shows 0 tool calls, rerun once then report failed.
+- **Under T3 Code**: `delegate_task` (`mode: "async"`) per axis on the Sol route (`reasoningEffort: "medium"`), reading `$d/<axis>.prompt` from repo root without editing tracked files. If an axis fails or `t3_thread_read(view: "activity")` shows 0 tool calls, rerun once then report failed.
 - **Outside T3 Code**:
   ```bash
   for axis in standards spec correctness; do
-    effort=medium; [ "$axis" = correctness ] && effort=high
-    bun ~/.agents/skills/review-round/peer.ts --model gpt-6.2-sol --effort "$effort" --access shell --add-dir "$d" --trace "$d/$axis.jsonl" \
+    bun ~/.agents/skills/review-round/peer.ts --model gpt-6.2-sol --effort medium --access shell --add-dir "$d" --trace "$d/$axis.jsonl" \
       < "$d/$axis.prompt" 2> "$d/$axis.log" > "$d/$axis.json" &
   done
   wait

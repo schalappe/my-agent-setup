@@ -6,13 +6,14 @@ Shared routing for `review-round`, `branch-review`, `implement`, and `scout` acr
 
 Roles are fixed regardless of harness or who wrote the code (human included). Set every non-orchestrator model explicitly at the call—never rely on the session default or skill frontmatter (frontmatter `model`/`effort` applies only in Claude Code).
 
+**Effort cap: `medium`.** No model runs above `medium` (Opus `effort`, Neon `thought_level`, Sol `reasoningEffort`), whatever the task. `peer.ts` rejects anything higher.
+
 | Role | Model | Route |
 |---|---|---|
-| Implementers, fixers, mergers | Claude Opus 5.5 | Opus subagent (table below); orchestration never edits code directly |
+| Implementers, fixers, mergers | Claude Opus 5.5 (`effort: "medium"`) | Opus subagent (table below); orchestration never edits code directly |
 | Read-only research / exploration | Claude Sonnet 5.5 (or GPT-6.2 Sol) | Cheaper read-only subagent; never Opus |
-| High-stakes critique & review (plan critiques, `scout` cross-ticket passes and cold reads of `L` tickets touching a sensitive surface, `review-round` R1 slices touching a sensitive surface and R2+ slices re-checking a `critical` finding a Neon reviewer raised) | Gemini 4 Neon (`thought_level: "high"` for sensitive/critical/batch; `"medium"` for plan critiques). Token budget is scarce: use it nowhere else, and see [Neon fallback](#gemini-4-neon-fallback) | Under T3 Code: `delegate_task` (`providerInstanceId: "antigravity"`, `model: "gemini-4-neon"`, `options: { thought_level: "high" | "medium" }`, `mode: "async"`, follow `next`). |
-| First-pass correctness review of ordinary code (`branch-review` Correctness axis, `review-round` R1 correctness slices with source files but no sensitive surface, and `sec-*` slices on API/untrusted-input handling or dependency changes) | GPT-6.2 Sol (`reasoningEffort: "high"`) | As the row below, with `reasoningEffort: "high"` / `--effort high` |
-| Standard review, light cold reads & verification (`scout` cold reads of non-sensitive `XS`/`S`/`M` tickets and 2nd passes, `branch-review` Standards and Spec axes, `review-round` R1 test/doc-only slices, other security slices and every other R2+ re-review, including re-checks of a `critical` finding a Sol reviewer raised, live verification) | GPT-6.2 Sol (`reasoningEffort: "medium"`) | Under T3 Code: `delegate_task` (Sol route from `orchestrator_capabilities`, `reasoningEffort: "medium"`, `mode: "async"`, follow `next`). Outside T3: `bun ~/.agents/skills/review-round/peer.ts --model gpt-6.2-sol --effort medium` |
+| High-stakes critique & review (plan critiques, `scout` cross-ticket passes and cold reads of `L` tickets touching a sensitive surface, `review-round` R1 slices touching a sensitive surface and R2+ slices re-checking a `critical` finding a Neon reviewer raised) | Gemini 4 Neon (`thought_level: "medium"`). Token budget is scarce: use it nowhere else, and see [Neon fallback](#gemini-4-neon-fallback) | Under T3 Code: `delegate_task` (`providerInstanceId: "antigravity"`, `model: "gemini-4-neon"`, `options: { thought_level: "medium" }`, `mode: "async"`, follow `next`). |
+| Ordinary review, light cold reads & verification (`branch-review` all axes, `review-round` R1 slices with no sensitive surface, `scout` cold reads of non-sensitive `XS`/`S`/`M` tickets and 2nd passes, other security slices and every other R2+ re-review, including re-checks of a `critical` finding a Sol reviewer raised, live verification) | GPT-6.2 Sol (`reasoningEffort: "medium"`) | Under T3 Code: `delegate_task` (Sol route from `orchestrator_capabilities`, `reasoningEffort: "medium"`, `mode: "async"`, follow `next`). Outside T3: `bun ~/.agents/skills/review-round/peer.ts --model gpt-6.2-sol --effort medium` |
 | Same-defect judgment | GPT-6.2 Sol (`reasoningEffort: "low"`) | Headless `peer.ts` invoked by `gate.ts` (`SAME_DEFECT_PEER`, cached in `same-defect.json`) |
 | Verdicts (`green`, `converged`, `stalled`, `ready`) | Deterministic | `gate.ts` over recorded files |
 
@@ -24,11 +25,11 @@ Roles are fixed regardless of harness or who wrote the code (human included). Se
 
 The one list every skill uses to route reviews and cold reads to Gemini 4 Neon: authentication, permissions and access control, money (prices, payments, invoices, balances), data migrations and schema changes, and secrets and cryptography. A slice or ticket touches a sensitive surface when any of its files or acceptance criteria does.
 
-API and untrusted-input handling and dependency changes still get a security review, on GPT-6.2 Sol `high`. When unsure whether a slice touches the list above, route it to Sol `high`: Neon's budget goes only to clear cases.
+API and untrusted-input handling and dependency changes still get a security review, on GPT-6.2 Sol `medium`. When unsure whether a slice touches the list above, route it to Sol `medium`: Neon's budget goes only to clear cases.
 
 ### Gemini 4 Neon fallback
 
-Neon is never a hard dependency. When its route is unavailable (missing from `orchestrator_capabilities`, outside T3 Code, a quota or rate-limit error, or a failed run after one rerun), run that pass on GPT-6.2 Sol `high` and say so where the result is reported (`Neon fallback: Sol high (<reason>)` in the review summary or tracker comment). The reverse also holds: when a Sol review slice on a security surface ends in `cyber_policy`, rerun that slice once on Neon `high` if its route is available.
+Neon is never a hard dependency. When its route is unavailable (missing from `orchestrator_capabilities`, outside T3 Code, a quota or rate-limit error, or a failed run after one rerun), run that pass on GPT-6.2 Sol `medium` and say so where the result is reported (`Neon fallback: Sol medium (<reason>)` in the review summary or tracker comment). The reverse also holds: when a Sol review slice on a security surface ends in `cyber_policy`, rerun that slice once on Neon `medium` if its route is available.
 
 ## Codex and Antigravity sandbox
 
@@ -46,8 +47,8 @@ Long `gpt-6.2-sol` runs can terminate mid-turn with `codex_error_info: "cyber_po
 
 | Operation | Claude Code | Codex / Gemini under T3 Code | Codex outside T3 Code |
 |---|---|---|---|
-| Opus subagent (at set effort) | `Agent` tool (`model: "opus"`, `effort`) | `delegate_task` (`claude`, `claude-opus-5-5`, `effort` in `target.options`); follow `next` | Unsupported: stop at preflight |
-| Gemini 4 Neon peer (high-stakes review/critique) | Under T3: `delegate_task` (`antigravity`, `gemini-4-neon`, `options: { thought_level }`, `mode: "async"`). Outside T3: [Neon fallback](#gemini-4-neon-fallback) | `delegate_task` (`antigravity`, `gemini-4-neon`, `options: { thought_level }`, `mode: "async"`); follow `next` | [Neon fallback](#gemini-4-neon-fallback) (Sol `high`) |
+| Opus subagent (`medium`) | `Agent` tool (`model: "opus"`, `effort: "medium"`) | `delegate_task` (`claude`, `claude-opus-5-5`, `effort: "medium"` in `target.options`); follow `next` | Unsupported: stop at preflight |
+| Gemini 4 Neon peer (high-stakes review/critique) | Under T3: `delegate_task` (`antigravity`, `gemini-4-neon`, `options: { thought_level: "medium" }`, `mode: "async"`). Outside T3: [Neon fallback](#gemini-4-neon-fallback) | `delegate_task` (`antigravity`, `gemini-4-neon`, `options: { thought_level: "medium" }`, `mode: "async"`); follow `next` | [Neon fallback](#gemini-4-neon-fallback) (Sol `medium`) |
 | GPT-6.2 Sol peer (verifier / standard review) | Under T3: `delegate_task` (Sol route from `orchestrator_capabilities`, `reasoningEffort: "medium"`, `mode: "async"`). Outside T3: `peer.ts --model gpt-6.2-sol --effort medium` | `delegate_task` (Sol route from `orchestrator_capabilities`, `reasoningEffort: "medium"`, `mode: "async"`); follow `next` | `bun ~/.agents/skills/review-round/peer.ts --model gpt-6.2-sol --effort medium` |
 | Resume a subagent | `SendMessage` | Follow delegate's `next` | — |
 | Run another skill | `Skill` tool | Read that skill's `SKILL.md` and follow it | Same |

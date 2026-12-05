@@ -4,7 +4,7 @@ Entered from [Loop](SKILL.md#loop) on `stalled` or after `M` rounds (`gate`, `di
 
 ## Class fix
 
-A hotspot means earlier fixes patched symptoms of one unstated rule. Dispatch Opus (high) in `wt` with the PR body and every critical/major finding recorded on the hotspot file (from `round-N.json`). It states the shared invariant in one sentence, enforces it once where all paths pass, and deletes the case-by-case patches. If the invariant needs a schema/contract/product change (`decision:`) or no shared invariant exists (code unchanged), take [Stopped loop](#stopped-loop). Otherwise commit `fix(review): <file> class fix`, push, `bun $gate resume`, and run the next round.
+A hotspot means earlier fixes patched symptoms of one unstated rule. Dispatch Opus (medium) in `wt` with the PR body and every critical/major finding recorded on the hotspot file (from `round-N.json`). It states the shared invariant in one sentence, enforces it once where all paths pass, and deletes the case-by-case patches. If the invariant needs a schema/contract/product change (`decision:`) or no shared invariant exists (code unchanged), take [Stopped loop](#stopped-loop). Otherwise commit `fix(review): <file> class fix`, push, `bun $gate resume`, and run the next round.
 
 ## Stopped loop
 

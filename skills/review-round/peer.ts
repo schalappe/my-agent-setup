@@ -2,13 +2,13 @@
 // Runs one headless Codex peer agent through `codex exec`, with its own CLI and login and no proxy. The roles are
 // fixed: Claude Opus 5.5 writes all code and fixes; Gemini 4 Neon (via T3 Code) handles plan critiques, cross-ticket/
 // sensitive cold reads, and reviews of sensitive surfaces or of critical fixes it raised; GPT-6.2 Sol verifies, handles
-// ordinary reviews and light cold reads (medium or high, per harness.md), stands in for Neon when it is unavailable,
-// and judges same-defect pairs (low). The peer never depends on which harness or session runs the skill.
+// ordinary reviews and light cold reads (medium), stands in for Neon when it is unavailable, and judges same-defect
+// pairs (low). No peer runs above medium: the Effort type is the cap. The peer never depends on which harness or session runs the skill.
 //
 //   bun peer.ts --check [--model MODEL]
 //       runs the peer once on a one-line prompt; prints `codex <model>` and exits 0, or says what failed and exits 1.
 //   bun peer.ts --access read|shell|full --trace FILE [--model MODEL] [--effort LEVEL] [--schema FILE] [--add-dir DIR]... < prompt > answer.json
-//       one run from the current directory (defaults: gpt-6.2-sol, effort high). FILE receives the raw JSONL trace
+//       one run from the current directory (defaults: gpt-6.2-sol, effort medium). FILE receives the raw JSONL trace
 //       (the evidence trace.ts and the review gate read). Stdout gets {engine, model, is_error, result,
 //       structured_output, opened, tool_calls}.
 //
@@ -23,12 +23,11 @@ import { join } from "node:path";
 import { type Engine, readTrace, type Trace } from "./trace";
 
 export type Access = "read" | "shell" | "full";
-export type Effort = "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+export type Effort = "low" | "medium";
 export type PeerOptions = { model?: string; effort?: Effort };
 
-export const EFFORTS: readonly Effort[] = ["low", "medium", "high", "xhigh", "max", "ultra"];
-export const REVIEW_PEER = { engine: "codex" as Engine, model: "gpt-6.2-sol", effort: "high" as Effort };
-export const VERIFY_PEER = { engine: "codex" as Engine, model: "gpt-6.2-sol", effort: "medium" as Effort };
+export const EFFORTS: readonly Effort[] = ["low", "medium"];
+export const REVIEW_PEER = { engine: "codex" as Engine, model: "gpt-6.2-sol", effort: "medium" as Effort };
 export const SAME_DEFECT_PEER = { engine: "codex" as Engine, model: "gpt-6.2-sol", effort: "low" as Effort };
 
 type Options = { check: boolean; access?: Access; trace?: string; model: string; effort: Effort; schema?: string; addDirs: string[] };
