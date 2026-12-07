@@ -96,9 +96,9 @@
 //   changed the code leaves its tree behind the current one, so the fixes are always verified and reviewed by one more
 //   round before the loop converges.
 // stalled: a critical/major finding of the latest green round repeats one from an earlier green round (the fix
-//   failed, or the fixer rejected it and the reviewer reported it again). Only two kinds of pair can repeat: the same
-//   file (a failed fix), or an earlier finding the fixer rejected (a disagreement). The same pattern found in another
-//   file is a new instance: the loop goes on and the round cap bounds it. "Same defect" is judged by the peer,
+//   failed, or the fixer rejected it and the reviewer reported it again). Only a pair in the same file can repeat (a
+//   failed fix, or a rejected finding re-raised there). The same pattern found in another file is a new instance:
+//   the loop goes on and the round cap bounds it. "Same defect" is judged by the peer,
 //   GPT-6.2 Sol (low) through peer.ts: fixes shift lines and the reviewer rewords titles, so file/line/title matching
 //   misses repeats. Each pair is judged once and kept in same-defect.json (its run's trace in same-defect.jsonl), so
 //   the verdict is a deterministic function of the round files and those kept judgments. The repeats behind a stall
@@ -745,7 +745,8 @@ function stripAnsi(line: string): string {
 }
 
 // Extracts structured failures from common test/build logs: bun test, Gradle/JUnit (standard and test-logger plugin),
-// pytest, non-test Gradle task failures (SpotBugs, Checkstyle, compile), and gates.sh mechanical violations.
+// pytest, Kari's e2e-shards Cucumber summary, non-test Gradle task failures (SpotBugs, Checkstyle, compile), and
+// gates.sh mechanical violations.
 export function extractFailedTests(logText: string): Set<string> {
   const failed = new Set<string>();
   let currentClass: string | undefined;
@@ -755,6 +756,12 @@ export function extractFailedTests(logText: string): Set<string> {
   const testLoggerFailed = new RegExp(String.raw`^Test\s+(.+?)\s+FAILED${duration}$`);
   for (const raw of logText.split(/\r?\n/)) {
     const line = stripAnsi(raw).trim();
+    // "FAILED scenario: <file> > <scenario>" keeps spaces in its key; the pytest rule below would cut it at "scenario:".
+    const scenario = /^FAILED scenario:\s+(.+)$/.exec(line);
+    if (scenario) {
+      failed.add(scenario[1]!.trim());
+      continue;
+    }
     const bun = /^\(fail\)\s+(.+?)(?:\s+\[\d+(?:\.\d+)?m?s\])?$/.exec(line);
     if (bun) {
       failed.add(bun[1]!.trim());
@@ -1391,14 +1398,16 @@ async function resume(): Promise<{ resumed: boolean; message: string }> {
   return { resumed: true, message: `review loop: resumed; the stall is archived in ${dir}/stalls/${n}/` };
 }
 
-// A pair can repeat only when it shares a file (the fix there failed) or the earlier finding was rejected (the
-// reviewer re-raised it). The same pattern in another file is a new instance, so it never stalls the loop: an
-// earlier fix that worked where it applied is progress, and the round cap bounds the rest.
-// GPT-6.2 Sol (low) judges the candidate pairs it has not judged before, in one peer run; every judgment is kept in
-// same-defect.json, keyed by the pair's text, so the verdict over the same round files is always the same.
+// A pair can repeat only when it shares a file (the fix there failed, or the reviewer re-raised a rejected finding
+// there). The same pattern in another file is a new instance, so it never stalls the loop: an earlier fix that worked
+// where it applied is progress, and the round cap bounds the rest. Pairing a rejected finding with every file once
+// built ~36,000 pairs on a 1,857-file PR, past the judge's input limit.
+// GPT-6.2 Sol (low) judges the candidate pairs it has not judged before, in peer runs of at most JUDGE_BATCH_CHARS
+// of pairs each; every judgment is kept in same-defect.json, keyed by the pair's text, so the verdict over the same
+// round files is always the same.
 export async function repeatsEarlier(dir: string, latest: Finding[], earlier: Earlier[]): Promise<Repeat[]> {
   const pairs = latest
-    .flatMap((finding) => earlier.filter((e) => e.rejected || e.finding.file === finding.file).map((e) => ({ latest: finding, ...e })))
+    .flatMap((finding) => earlier.filter((e) => e.finding.file === finding.file).map((e) => ({ latest: finding, ...e })))
     .map((pair) => ({ ...pair, key: pairKey(pair.latest, pair.finding) }));
   if (pairs.length === 0) return [];
 
@@ -1406,10 +1415,12 @@ export async function repeatsEarlier(dir: string, latest: Finding[], earlier: Ea
   const cache: Record<string, Judgment> = existsSync(cacheFile) ? await readJudgments(cacheFile) : {};
   const unjudged = [...new Map(pairs.filter((pair) => !(pair.key in cache)).map((pair) => [pair.key, pair])).values()];
   if (unjudged.length > 0) {
-    const judged = await judgeSameDefect(dir, unjudged.map((pair) => ({ latest: pair.latest, earlier: pair.finding })));
-    unjudged.forEach((pair, k) => {
-      cache[pair.key] = judged[k];
-    });
+    for (const batch of judgeBatches(unjudged.map((pair) => ({ latest: pair.latest, earlier: pair.finding })))) {
+      const judged = await judgeSameDefect(dir, batch.pairs);
+      batch.pairs.forEach((_, k) => {
+        cache[unjudged[batch.start + k].key] = judged[k];
+      });
+    }
     // Write a unique sibling then rename: a crash or a concurrent gate never leaves a half-written cache.
     const tmp = `${cacheFile}.${process.pid}.${crypto.randomUUID()}.tmp`;
     try {
@@ -1440,7 +1451,29 @@ const isJudgment = (value: unknown): value is Judgment =>
 
 const SAME_DEFECT_TASK = `Each entry of <pairs> holds two code review findings from different rounds of a review loop on one pull request: \`latest\` and \`earlier\`. For each pair, decide whether they report the same underlying defect in the code, even when worded differently or found at shifted lines. Same defect: fixing one would resolve the other. Different defects, even when they share a file or a kind of problem. Judge only from the text given; do not open files. Answer every index exactly once, with \`reason\` in one sentence.`;
 
-async function judgeSameDefect(dir: string, pairs: { latest: Finding; earlier: Finding }[]): Promise<Judgment[]> {
+// The judge's input limit is 1,048,576 characters; batches stay well under it, prompt and pretty-printing included.
+const JUDGE_BATCH_CHARS = 400_000;
+
+type JudgePair = { latest: Finding; earlier: Finding };
+
+export function judgeBatches(pairs: JudgePair[], maxChars = JUDGE_BATCH_CHARS): { start: number; pairs: JudgePair[] }[] {
+  const batches: { start: number; pairs: JudgePair[] }[] = [];
+  let size = 0;
+  pairs.forEach((pair, index) => {
+    const chars = JSON.stringify({ index, latest: pick(pair.latest), earlier: pick(pair.earlier) }).length * 2;
+    const last = batches.at(-1);
+    if (last && size + chars <= maxChars) {
+      last.pairs.push(pair);
+      size += chars;
+    } else {
+      batches.push({ start: index, pairs: [pair] });
+      size = chars;
+    }
+  });
+  return batches;
+}
+
+async function judgeSameDefect(dir: string, pairs: JudgePair[]): Promise<Judgment[]> {
   const prompt = `${SAME_DEFECT_TASK}\n\n<pairs>\n${JSON.stringify(
     pairs.map((pair, index) => ({ index, latest: pick(pair.latest), earlier: pick(pair.earlier) })),
     null,

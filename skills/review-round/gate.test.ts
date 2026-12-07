@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { baseRunRan, buildReviewPrompt, convergedRound, describeDiff, diffBloat, diffSize, extractFailedTests, FINDING_RULES, failuresCoveredByBase, type Finding, formatReviewGuide, hotspots, needsSecurityReview, pairKey, postResumeDivergence, REVIEW_TASK, readReviewGuide, repeatsEarlier, resumedAfter, securityChecklist } from "./gate";
+import { baseRunRan, buildReviewPrompt, convergedRound, describeDiff, diffBloat, diffSize, extractFailedTests, FINDING_RULES, failuresCoveredByBase, type Finding, formatReviewGuide, hotspots, judgeBatches, needsSecurityReview, pairKey, postResumeDivergence, REVIEW_TASK, readReviewGuide, repeatsEarlier, resumedAfter, securityChecklist } from "./gate";
 
 test("diffSize counts hand-written lines and skips generated and binary files", () => {
   const numstat = "10\t2\tsrc/a.ts\n300\t280\tbun.lock\n-\t-\tlogo.png\n5\t0\tdocs/with\ttab.md\n";
@@ -41,6 +41,13 @@ test("failuresCoveredByBase rejects a PR regression hiding behind a base flake",
   expect(extractFailedTests("com.example.FooTest > handlesNull() FAILED\nFAILED tests/test_a.py::test_x\n")).toEqual(
     new Set(["com.example.FooTest > handlesNull()", "tests/test_a.py::test_x"]),
   );
+  // e2e-shards Cucumber summary: the whole "<feature file> > <scenario>" is the key, not the pytest-style first token.
+  const scenarioBase = "FAILED scenario: LoanReAging-Part2.feature > Re-age a loan twice\ntotal: 351 scenarios, 1 failed\n";
+  expect(extractFailedTests(scenarioBase)).toEqual(new Set(["LoanReAging-Part2.feature > Re-age a loan twice"]));
+  expect(failuresCoveredByBase(scenarioBase, scenarioBase)).toEqual({ covered: true, newFailures: [] });
+  expect(
+    failuresCoveredByBase(`${scenarioBase}FAILED scenario: LoanReAging-Part2.feature > Pay after re-aging\n`, scenarioBase),
+  ).toEqual({ covered: false, newFailures: ["LoanReAging-Part2.feature > Pay after re-aging"] });
   // Non-test output (e.g. compiler/linter) passes only when the exact error lines also occur on base, and fails closed otherwise.
   expect(failuresCoveredByBase("error TS2345: type mismatch\n", "error TS2345: type mismatch\n")).toEqual({
     covered: true,
@@ -162,13 +169,24 @@ test("repeatsEarlier reads kept judgments and never asks the judge for a pair it
   const latest = { file: "src/a.ts", line: 12, title: "Retry loses the write", why: "the catch drops the row" };
   const sameFile = { finding: { file: "src/a.ts", line: 9, title: "Write lost on retry", why: "catch swallows it" }, round: "1", rejected: false };
   const otherFile = { finding: { file: "src/b.ts", line: 3, title: "Retry loses the write", why: "same pattern" }, round: "1", rejected: false };
-  // A pair in another file that the fixer did not reject is a new instance: no judge run, no repeat.
+  // A pair in another file is a new instance, even when the fixer rejected it: no judge run, no repeat.
   expect(await repeatsEarlier(dir, [latest], [otherFile])).toEqual([]);
+  expect(await repeatsEarlier(dir, [latest], [{ ...otherFile, rejected: true }])).toEqual([]);
   // A kept judgment decides without a peer run, so the verdict over the same rounds never changes.
   writeFileSync(`${dir}/same-defect.json`, JSON.stringify({ [pairKey(latest, sameFile.finding)]: { same: true, reason: "both drop the row" } }));
   expect(await repeatsEarlier(dir, [{ ...latest, line: 40 }], [sameFile])).toEqual([
     { latest: { ...latest, line: 40 }, earlier: sameFile.finding, round: "1", reason: "both drop the row" },
   ]);
+});
+
+test("judgeBatches splits pairs under the size limit and keeps their order", () => {
+  const pair = (n: number) => ({ latest: { file: "a.ts", line: n, title: `t${n}`, why: "w".repeat(100) }, earlier: { file: "a.ts", line: n, title: `e${n}`, why: "w" } });
+  const pairs = Array.from({ length: 10 }, (_, n) => pair(n));
+  const batches = judgeBatches(pairs, 1_000);
+  expect(batches.length).toBeGreaterThan(1);
+  expect(batches.flatMap((batch) => batch.pairs)).toEqual(pairs);
+  batches.forEach((batch) => expect(pairs[batch.start]).toBe(batch.pairs[0]));
+  expect(judgeBatches(pairs)).toHaveLength(1);
 });
 
 const major = (file: string, title: string): Finding => ({ file, line: 1, title, why: `${title} breaks` });
