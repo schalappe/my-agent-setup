@@ -618,6 +618,39 @@ test("one whole cat of slice-A.patch's exact path reads every file of the slice;
   }
 }, 60_000);
 
+// A T3 activity dump of an Antigravity reviewer: one whole-file Read per path (no text returned), then a clean answer.
+const antigravityReview = (...paths: string[]) =>
+  JSON.stringify({
+    thread: { providerInstanceId: "antigravity", status: "completed" },
+    items: [
+      ...paths.map((path, i) => ({ position: i + 1, type: "dynamic_tool", status: "completed", text: JSON.stringify({ toolName: "Read", input: { Path: path, path } }) })),
+      { position: paths.length + 1, type: "assistant_message", status: "completed", text: '{"findings": []}' },
+    ],
+  });
+
+test("an Antigravity reviewer is reviewed by reading each patch whole, never by a Read of the bundle", () => {
+  const { root, repo, dir, git, gate, mustGate, verified } = gateRepo();
+  try {
+    writeFileSync(`${repo}/a.py`, "x = 1\n");
+    writeFileSync(`${repo}/b.py`, "y = 1\n");
+    git("add", "a.py", "b.py");
+    git("commit", "-qm", "feature");
+    verified(1);
+    mustGate("slice", "1");
+    const roundDir = `${dir}/round-1`;
+    expect(readFileSync(`${roundDir}/review-A.prompt`, "utf8")).toContain("read each patch path listed in <slice> whole");
+
+    writeFileSync(`${roundDir}/review-A.jsonl`, antigravityReview(`${roundDir}/slice-A.patch`));
+    writeFileSync(`${roundDir}/review-sec-A.jsonl`, antigravityReview(`${roundDir}/patches/a.py.patch`, `${roundDir}/patches/b.py.patch`));
+    const out = gate("reviewed", "1");
+    expect(out.exit).toBe(1);
+    expect(out.out).toContain("A: not reviewed, 0/2 files opened");
+    expect(out.out).toContain("sec-A: 0 finding(s), 2/2 files opened");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 60_000);
+
 test("an untracked UI file is in prepare 0, brief 0, and verify 0, as in the tree they are keyed on", () => {
   const { root, repo, dir, gate, mustGate, commit, verified } = gateRepo();
   try {

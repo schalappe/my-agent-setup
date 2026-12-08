@@ -31,6 +31,10 @@ API and untrusted-input handling and dependency changes still get a security rev
 
 Neon is never a hard dependency. When its route is unavailable (missing from `orchestrator_capabilities`, outside T3 Code, a quota or rate-limit error, or a failed run after one rerun), run that pass on GPT-6.2 Sol `medium` and say so where the result is reported (`Neon fallback: Sol medium (<reason>)` in the review summary or tracker comment). The reverse also holds: when a Sol review slice on a security surface ends in `cyber_policy`, rerun that slice once on Neon `medium` if its route is available.
 
+## Antigravity review traces
+
+An Antigravity child's activity records a `Read` call without the text it returned, and its terminal output arrives truncated (`[Earlier output truncated]`), so neither proves a whole print of a slice bundle and `gate.ts reviewed` rejects the review (`1/N files opened`). A whole-file `Read` of each per-file patch path does count (`trace.ts` `readAntigravityTool`), so Neon reviewers read the patches one by one ([Review](SKILL.md#2-review)); the generated prompts say so.
+
 ## Codex and Antigravity sandbox
 
 A Codex or Antigravity thread running these skills needs full access: workspace sandboxes ("auto", "auto-accept-edits") cut network and block nested sandboxes, stopping `codex exec`. `peer.ts --check` catches this at preflight.
