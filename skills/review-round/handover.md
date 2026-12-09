@@ -1,21 +1,22 @@
 # Hand over
 
-Final phase of [review-round](SKILL.md) (`wt`, `dir`, `gate`, `End` as set there). Runs after `converged`, or at step 2 with step 4 answered when the user chose "merge with known limits" ([stopped loop](stopped.md#stopped-loop)).
+Final phase of [review-round](SKILL.md) (`wt`, `dir`, `gate`, `End` as set there). Runs after `converged`, or at step 3 with step 5 answered when the user chose "merge with known limits" ([stopped loop](stopped.md#stopped-loop)).
 
 1. `bun $gate ready`:
    - Exit 0 → if `gh pr view --json isDraft --jq .isDraft` is `true`, run `gh pr ready <number>` and print `PR #<number> marked ready`. Print all `minor left:` lines.
    - Exit 1 → print the gate's line, print `wt`, [release the stack](SKILL.md#release-the-stack), print [decisions](SKILL.md#decisions), and stop.
    - Exit 2 → print stderr, release the stack, print decisions, and stop.
-2. **PR description**: if any `round-*.json` has a non-null `commit`, run the `pr` skill on the current body to fix stale claims, apply with `gh pr edit <number> --body-file`, and report what changed.
-3. [Release the stack](SKILL.md#release-the-stack), print [decisions](SKILL.md#decisions), and repeat the last `Round N:` line verbatim in a code span.
-4. **Act on `$dir/end`**:
+2. **Promote durable lessons** *(if `$dir/lessons.md` is non-empty)*: keep only lessons that are true beyond this ticket, verified rather than guessed, and not already in the repo's docs. Write the kept ones with their target docs to `$dir/promoted.md` (using the repo's journal rules in `AGENTS.md`, else the nearest `AGENTS.md` or owning doc). If any survive, dispatch Opus (medium) in `wt` to merge them into those Markdown docs only, then commit `docs: record review lessons` and push—do not run another verify or review round for docs-only edits.
+3. **PR description**: if any `round-*.json` has a non-null `commit`, run the `pr` skill on the current body to fix stale claims, apply with `gh pr edit <number> --body-file`, and report what changed.
+4. [Release the stack](SKILL.md#release-the-stack), print [decisions](SKILL.md#decisions), and repeat the last `Round N:` line verbatim in a code span.
+5. **Act on `$dir/end`**:
    - `ask` → one grouped multiple-choice question (only applicable options): Merge (on green CI, delete branch, fast-forward main checkout; recommended if no open decision); File drafted pre-existing issues (repo category label + `needs-triage`); Remove worktree `<wt>` (only if `$dir/worktree-created` is `existing`); None.
    - `stop` → [Land](#land) up to merge; keep the worktree.
    - `send` → if `$dir/decisions.md` exists, ask as for `ask`; otherwise choose Merge automatically, filing any untracked `known failure on base` in `$dir/pre-existing.md` (repo category label + `needs-triage`) while leaving other pre-existing findings drafted.
-   - `full` → choose Merge automatically even when `$dir/decisions.md` exists (accepting the recorded recommended defaults), and file every untracked entry in `$dir/pre-existing.md` plus every unfixed new/follow-up defect (redesign/contract-change defects, `Known limits` open majors, or critical/major findings from a reverted minor pass; leave cosmetic minors and `nit`s in the summary) with `agent-ready-issue`, repo category label + `needs-triage`, deduped against open issues.
-5. If Merge chosen → [Land](#land).
-6. If filing chosen → `gh issue create --assignee @me`.
-7. Run [Worktree](#worktree) if Merge didn't already and `End != stop`.
+   - `full` → choose Merge automatically even when `$dir/decisions.md` exists (accepting the recorded recommended defaults), and file every untracked entry in `$dir/pre-existing.md` plus every unfixed new/follow-up defect (redesign/contract-change defects or `Known limits` open majors; leave remaining minors and `nit`s in the summary) with `agent-ready-issue`, repo category label + `needs-triage`, deduped against open issues.
+6. If Merge chosen → [Land](#land).
+7. If filing chosen → `gh issue create --assignee @me`.
+8. Run [Worktree](#worktree) if Merge didn't already and `End != stop`.
 
 ## Land
 

@@ -1,18 +1,18 @@
 ---
 name: review-round
 description: "Use when the user asks to review-loop, auto-review, or run verify-review-fix rounds on a pull request until it is ready to merge."
-argument-hint: "[#PR] [max rounds, default 5] [send|stop|full]"
+argument-hint: "[#PR] [max rounds, default 4] [send|stop|full]"
 ---
 
 # Review rounds
 
 Verify → review → fix rounds on a PR (e.g. `/review-round #42 5`). The skill runs the loop itself—never wrap it in `/loop`.
 
-- **Args**: `#PR` (or URL; defaults to current branch's PR), bare `M` = max rounds (default `5`; a PR always takes `#`), `End` = `full` (merge with recommended defaults and auto-file untracked pre-existing and unfixed follow-up issues; does not change fast/full verification mode), `send` (merge when ready and no open decisions), `stop` (ready + green checks), or default `ask`. Only the user's invocation sets `End`.
+- **Args**: `#PR` (or URL; defaults to current branch's PR), bare `M` = max rounds (default `4`; a PR always takes `#`), `End` = `full` (merge with recommended defaults and auto-file untracked pre-existing and unfixed follow-up issues; does not change fast/full verification mode), `send` (merge when ready and no open decisions), `stop` (ready + green checks), or default `ask`. Only the user's invocation sets `End`.
 - **Roles & harness**: fixed across Claude Code, Codex, and T3 Code—see [harness.md](harness.md#model-roles). no model runs above `medium`. Opus 5.5 writes all fixes (`medium`); GPT-6.2 Sol handles every review slice and verification (`medium`) and same-defect judgments (`low`); `gate.ts` computes every verdict. Stop at preflight if Opus subagents cannot run ([harness.md](harness.md#harness-operations)).
-- **Fixer contract**: every fixer brief (red, findings, minor pass) requires running the repo's fast static and mechanical checks on touched modules (per `AGENTS.md`, e.g. `gates.sh --dry-run` and `check -x test -x postgresTest -PstaticCheckModules=...`), running long checks in the foreground to completion (with exit codes), returning compiling code that passes static checks, and replying `{"fixed":[titles],"rejected":[{"file","line","title","reason"}],"learned":[lessons]}` (save red/findings replies to `$p/fix.json`). A **lesson** is one line a later agent on this repo needs and cannot find by looking (a gotcha, an environment trap, a rule the code does not state); `learned` is `[]` when there is none.
+- **Fixer contract**: every fixer brief (red, findings) requires running the repo's fast static and mechanical checks on touched modules (per `AGENTS.md`, e.g. `gates.sh --dry-run` and `check -x test -x postgresTest -PstaticCheckModules=...`), running long checks in the foreground to completion (with exit codes), returning compiling code that passes static checks, and replying `{"fixed":[titles],"rejected":[{"file","line","title","reason"}],"learned":[lessons]}` (save red/findings replies to `$p/fix.json`). A **lesson** is one line a later agent on this repo needs and cannot find by looking (a gotcha, an environment trap, a rule the code does not state); `learned` is `[]` when there is none.
 - **State**: shared across worktrees in `dir=$(git rev-parse --path-format=absolute --git-common-dir)/review/<branch>`. Re-resolve context every round; never carry findings in memory.
-- **Gate** (`gate=~/.agents/skills/review-round/gate.ts`, header documents every command): prints `converged` (latest round on current tree is green with 0 critical/major) or `stalled` (same-defect repeat, 3-round file hotspot, post-resume non-decreasing majors, or runaway diff bloat, written to `$dir/stall.json`). Never edit state files (`verify-N.json`, `round-N.json`, `status`) yourself—only the verifier writes `verify-N.json` and `gate.ts` writes the rest.
+- **Gate** (`gate=~/.agents/skills/review-round/gate.ts`, header documents every command): prints `converged` (latest round on current tree is green with 0 critical/major) or `stalled` (same-defect repeat, 2-round file hotspot, post-resume non-decreasing majors, or runaway diff bloat, written to `$dir/stall.json`). Never edit state files (`verify-N.json`, `round-N.json`, `status`) yourself—only the verifier writes `verify-N.json` and `gate.ts` writes the rest.
 
 ## Preflight (once)
 
@@ -33,13 +33,13 @@ From here on, start every shell call with `cd "$wt" &&` and set `peer`, `gate`, 
 Repeat up to `M` times: run steps 1–4 below, then `cd "$wt" && bun $gate`:
 
 - **Exit 0**: print the gate's verdict line and any `repeat:` / `hotspot:` lines.
-  - `converged` → if `$dir/minor-pass` is missing, run [minor-pass.md](minor-pass.md); else [hand over](handover.md).
+  - `converged` → [hand over](handover.md).
   - `stalled` on `hotspot:` with no `$dir/stalls/` yet and rounds left in `M` → run [class fix](stopped.md#class-fix) without asking.
   - `stalled` otherwise → run [stopped loop](stopped.md#stopped-loop).
 - **Exit 1**: run next round. When `gate` prints `review loop: reviews clean; run full verification next`, reviews have converged on the current tree—run the next round in **full** verification mode (heavy gates, integration/E2E suites, and live scenarios); since the tree did not change, `slice` will be empty and a green full verification converges immediately.
 - **Exit 2**: broken gate—print stderr and stop.
 
-The final full-verification round after `reviews clean` and the minor pass's follow-up round do not count toward `M`. Reaching `M` prints `review loop: capped after M rounds` and runs [stopped loop](stopped.md#stopped-loop). Any stop without hand-over runs [Release the stack](#release-the-stack) and [Decisions](#decisions).
+The final full-verification round after `reviews clean` does not count toward `M`. Reaching `M` prints `review loop: capped after M rounds` and runs [stopped loop](stopped.md#stopped-loop). Any stop without hand-over runs [Release the stack](#release-the-stack) and [Decisions](#decisions).
 
 ## Resolve context (every round)
 
@@ -113,7 +113,7 @@ On OpenAI `cyber_policy` abort, follow [harness.md](harness.md#codex-cyber_polic
 
 Confirm `bun $gate tree` equals `verify-N.json`'s `tree` (else redo step 1).
 
-Run `slices=$(bun $gate slice $N)`. It writes correctness (`review-S.prompt`) and, for non-test/non-doc slices, security (`review-sec-S.prompt`) prompts and `slice-S.patch` bundles—full diff on the first reviewed round, only files changed since the previous reviewed round (plus rejected-finding files) on re-reviews. A non-empty `REVIEW.md` at the repo root (the repo's own review rules) is injected into every prompt as `<review_guide>`, read from the merge-base so a PR cannot weaken its own review rules (a symlinked `REVIEW.md` is ignored). Empty output → nothing changed, go to step 4.
+Run `slices=$(bun $gate slice $N)`. On the first reviewed round, it writes full-diff correctness (`review-S.prompt`) and, for non-test/non-doc slices, security (`review-sec-S.prompt`) prompts with `slice-S.patch` bundles. On re-reviews (`R ≥ 2`), it scopes patches to the **incremental diff since the previous reviewed round** (plus unchanged files with rejected findings) using a bounded re-review prompt, and runs `sec-S` only on slices with an earlier security critical/major finding or a newly added non-test file. A non-empty `REVIEW.md` at the repo root (the repo's own review rules) is injected into every prompt as `<review_guide>`, read from the merge-base so a PR cannot weaken its own review rules (a symlinked `REVIEW.md` is ignored). Empty output → nothing changed, go to step 4.
 
 Write each slice's model and effort per [harness.md](harness.md#model-roles) to `$p/route`, one `<slice> gpt-6.2-sol medium` line per name in `$slices`.
 
@@ -136,7 +136,7 @@ Run up to 8 reviewer peers in parallel (fresh context, read-only), then `bun $ga
 
 ## 3. Fix
 
-Fix `critical` and `major` findings where `pre_existing` is false; the fixer may also fold in cheap, local `minor` findings in files it already edits (remaining `minor` goes to [minor-pass.md](minor-pass.md) after convergence; `nit` goes to the human). Append `pre_existing: true` findings to `$dir/pre-existing.md` (deduped by file + title).
+Fix `critical` and `major` findings where `pre_existing` is false; the fixer may also fold in cheap, local `minor` findings in files it already edits (remaining `minor` and `nit` findings go to the human summary in [hand over](handover.md), with no extra round). Append `pre_existing: true` findings to `$dir/pre-existing.md` (deduped by file + title).
 
 Dispatch one Opus subagent (medium) with `$wt`, the PR body, merged critical/major findings, and their patch paths:
 - Pattern findings: grep and fix every instance in the repo.
@@ -163,7 +163,7 @@ Append every `decision:` rejection to `$dir/decisions.md` (delivered once at the
 
 ## Hand over
 
-After `converged` (and the minor pass), follow [handover.md](handover.md).
+After `converged`, follow [handover.md](handover.md).
 
 ## Release the stack
 
@@ -173,7 +173,7 @@ On any stop (converged, stalled, capped, broken), before [Decisions](#decisions)
 
 On any stop, print `$dir/decisions.md` (if present) as closed questions with options, recommendation, built-in default, and evidence.
 
-Then print `$dir/pre-existing.md` (if present): keep `tracked: #<N>` links as-is, and draft one issue per untracked bug with `agent-ready-issue`. At [hand over](handover.md) (or stop in `full` mode): `full` files every untracked pre-existing bug and every unfixed new/follow-up defect (redesign/contract-change defects, `Known limits` open majors, or critical/major findings from a reverted minor pass, deduped against open issues); `send` files only untracked `known failure on base` checks and leaves other pre-existing findings drafted; `ask` and `stop` file only if the user chooses so.
+Then print `$dir/pre-existing.md` (if present): keep `tracked: #<N>` links as-is, and draft one issue per untracked bug with `agent-ready-issue`. At [hand over](handover.md) (or stop in `full` mode): `full` files every untracked pre-existing bug and every unfixed new/follow-up defect (redesign/contract-change defects or `Known limits` open majors, deduped against open issues); `send` files only untracked `known failure on base` checks and leaves other pre-existing findings drafted; `ask` and `stop` file only if the user chooses so.
 
 ## Measure noise
 

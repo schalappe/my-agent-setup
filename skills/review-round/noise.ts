@@ -59,7 +59,13 @@ async function verifySeconds(dir: string): Promise<number | undefined> {
     for (const name of new Bun.Glob(glob).scanSync(dir)) texts.add(await Bun.file(`${dir}/${name}`).text());
   let total: number | undefined;
   for (const text of texts) {
-    const verify = JSON.parse(text) as Record<string, unknown>;
+    if (!text.trim()) continue;
+    let verify: Record<string, unknown>;
+    try {
+      verify = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
     if (verify.reused_from !== undefined) continue; // its time is counted in the round that ran it
     for (const entry of [...asArray(verify.checks), ...asArray(verify.scenarios)] as Record<string, unknown>[])
       if (typeof entry.seconds === "number" && entry.carried_from === undefined && entry.carried_from_attempt === undefined) total = (total ?? 0) + entry.seconds;

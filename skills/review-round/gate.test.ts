@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { baseRunRan, buildReviewPrompt, convergedRound, describeDiff, diffBloat, diffSize, extractFailedTests, FINDING_RULES, failuresCoveredByBase, type Finding, formatReviewGuide, hotspots, judgeBatches, needsSecurityReview, pairKey, postResumeDivergence, REVIEW_TASK, readReviewGuide, repeatsEarlier, resumedAfter, securityChecklist } from "./gate";
+import { baseRunRan, buildReviewPrompt, convergedRound, describeDiff, diffBloat, diffSize, extractFailedTests, FINDING_RULES, failuresCoveredByBase, type Finding, formatReviewGuide, hotspots, judgeBatches, needsReReviewSecurity, needsSecurityReview, pairKey, postResumeDivergence, RE_REVIEW_TASK, REVIEW_TASK, readReviewGuide, repeatsEarlier, resumedAfter, securityChecklist } from "./gate";
 
 test("diffSize counts hand-written lines and skips generated and binary files", () => {
   const numstat = "10\t2\tsrc/a.ts\n300\t280\tbun.lock\n-\t-\tlogo.png\n5\t0\tdocs/with\ttab.md\n";
@@ -134,14 +134,14 @@ test("a rich-console Gradle log yields the same failures as the plain log of the
 test("diffBloat and postResumeDivergence stall runaway loops", () => {
   expect(
     diffBloat([
-      { round: "1", diff: { added: 2000, removed: 500 } },
-      { round: "2", diff: { added: 3500, removed: 600 } },
+      { round: "1", diff: { added: 1000, removed: 200 } },
+      { round: "2", diff: { added: 1600, removed: 200 } },
     ]),
-  ).toEqual([{ bloat: "round-2", baseRound: "1", growth: 1600, percent: 64 }]);
+  ).toEqual([{ bloat: "round-2", baseRound: "1", growth: 600, percent: 50 }]);
   expect(
     diffBloat([
       { round: "1", diff: { added: 2000, removed: 500 } },
-      { round: "2", diff: { added: 2800, removed: 500 } },
+      { round: "2", diff: { added: 2400, removed: 500 } },
     ]),
   ).toEqual([]);
   expect(
@@ -191,14 +191,13 @@ test("judgeBatches splits pairs under the size limit and keeps their order", () 
 
 const major = (file: string, title: string): Finding => ({ file, line: 1, title, why: `${title} breaks` });
 
-test("hotspots fires on a file with a major in each of the last 3 green rounds", () => {
+test("hotspots fires on a file with a major in each of the last 2 green rounds", () => {
   const rounds = [
     { round: "1", majors: [major("src/a.ts", "Lost write"), major("src/b.ts", "Bad parse")] },
-    { round: "2", majors: [major("src/a.ts", "Double charge")] },
-    { round: "3", majors: [major("src/a.ts", "Stale cache"), major("src/a.ts", "Wrong total")] },
+    { round: "2", majors: [major("src/a.ts", "Double charge"), major("src/a.ts", "Wrong total")] },
   ];
   expect(hotspots(rounds)).toEqual([
-    { hotspot: "src/a.ts", rounds: ["1", "2", "3"], titles: ["Lost write", "Double charge", "Stale cache", "Wrong total"] },
+    { hotspot: "src/a.ts", rounds: ["1", "2"], titles: ["Lost write", "Double charge", "Wrong total"] },
   ]);
   expect(hotspots(rounds.slice(1))).toEqual([]);
 });
@@ -213,8 +212,7 @@ test("hotspots needs the file in every round of the window, and looks only at th
   const old = [
     { round: "1", majors: [major("src/a.ts", "Lost write")] },
     { round: "2", majors: [major("src/a.ts", "Double charge")] },
-    { round: "3", majors: [major("src/a.ts", "Stale cache")] },
-    { round: "4", majors: [major("src/b.ts", "Bad parse")] },
+    { round: "3", majors: [major("src/b.ts", "Bad parse")] },
   ];
   expect(hotspots(old)).toEqual([]);
 });
@@ -344,41 +342,36 @@ test("a revert back to a converged round's tree converges again and hands over t
     const verdict = gate();
     expect(verdict).toMatchObject({ exit: 0, out: "review loop: converged\n" });
     const ready = gate("ready");
-    expect(ready.out).toContain("minor left: a.py: Round one minor");
+    expect(ready).toMatchObject({ exit: 0, out: "minor left: a.py: Round one minor\nreview loop: ready\n" });
     expect(ready.out).not.toContain("Round two minor");
-    expect(ready.out).toContain("round-1.json");
-    expect(ready.exit).toBe(1);
-
-    writeFileSync(`${dir}/minor-pass`, "");
-    expect(gate("ready")).toMatchObject({ exit: 0, out: "minor left: a.py: Round one minor\nreview loop: ready\n" });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 }, 60_000);
 
-test("majors in one file for 3 green rounds stall the loop, and a resume does not count those rounds again", () => {
+test("majors in one file for 2 green rounds stall the loop, and a resume does not count those rounds again", () => {
   const { root, dir, gate, commit, round, keepJudgments } = gateRepo();
   try {
-    const titles = ["Lost write", "Double charge", "Stale cache", "Wrong total"];
+    const titles = ["Lost write", "Double charge", "Wrong total"];
     // Every pair is judged different, so only the hotspot rule can stall the loop.
     keepJudgments(titles);
 
-    for (const [i, title] of titles.slice(0, 3).entries()) {
+    for (const [i, title] of titles.slice(0, 2).entries()) {
       commit(`fix ${i}`);
       round(i + 1, [{ severity: "major", title }]);
     }
     expect(gate()).toMatchObject({
       exit: 0,
-      out: "review loop: stalled\n  hotspot: a.py: critical or major findings in rounds 1, 2, 3\n",
+      out: "review loop: stalled\n  hotspot: a.py: critical or major findings in rounds 1, 2\n",
     });
     expect(JSON.parse(readFileSync(`${dir}/stall.json`, "utf8"))).toEqual([
-      { hotspot: "a.py", rounds: ["1", "2", "3"], titles: titles.slice(0, 3) },
+      { hotspot: "a.py", rounds: ["1", "2"], titles: titles.slice(0, 2) },
     ]);
     expect(gate("resume").exit).toBe(0);
-    expect(readFileSync(`${dir}/stalls/1/round`, "utf8")).toBe("3\n");
+    expect(readFileSync(`${dir}/stalls/1/round`, "utf8")).toBe("2\n");
 
-    commit("fix 3");
-    round(4, [{ severity: "major", title: titles[3] }]);
+    commit("fix 2");
+    round(3, [{ severity: "major", title: titles[2] }]);
     expect(gate().exit).toBe(1);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -388,7 +381,7 @@ test("majors in one file for 3 green rounds stall the loop, and a resume does no
 test("red rounds stay out of the hotspot window, and a red latest round never stalls", () => {
   const { root, gate, commit, round, keepJudgments } = gateRepo();
   try {
-    const titles = ["Lost write", "Stale cache", "Wrong total"];
+    const titles = ["Lost write", "Stale cache"];
     keepJudgments(titles);
     commit("feature");
     round(1, [{ severity: "major", title: titles[0] }]);
@@ -396,12 +389,10 @@ test("red rounds stay out of the hotspot window, and a red latest round never st
     round(2, [], { red: true });
     commit("fix 2");
     round(3, [{ severity: "major", title: titles[1] }]);
-    commit("fix 3");
-    round(4, [{ severity: "major", title: titles[2] }]);
-    expect(gate()).toMatchObject({ exit: 0, out: "review loop: stalled\n  hotspot: a.py: critical or major findings in rounds 1, 3, 4\n" });
+    expect(gate()).toMatchObject({ exit: 0, out: "review loop: stalled\n  hotspot: a.py: critical or major findings in rounds 1, 3\n" });
 
-    commit("fix 4");
-    round(5, [], { red: true });
+    commit("fix 3");
+    round(4, [], { red: true });
     expect(gate()).toMatchObject({ exit: 1, out: "" });
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -411,19 +402,19 @@ test("red rounds stay out of the hotspot window, and a red latest round never st
 test("a same-defect repeat stalls the loop on its own, before any hotspot", () => {
   const { root, dir, gate, commit, round, keepJudgments } = gateRepo();
   try {
-    const titles = ["Lost write", "Double charge", "Stale cache"];
-    keepJudgments(titles, [["Stale cache", "Double charge"]]);
+    const titles = ["Lost write", "Double charge"];
+    keepJudgments(titles, [["Double charge", "Lost write"]]);
     for (const [i, title] of titles.entries()) {
       commit(`fix ${i}`);
       round(i + 1, [{ severity: "major", title }]);
     }
     expect(gate()).toMatchObject({
       exit: 0,
-      out: "review loop: stalled\n  repeat: a.py: Stale cache ≈ round 2: Double charge (both drop the row)\n",
+      out: "review loop: stalled\n  repeat: a.py: Double charge ≈ round 1: Lost write (both drop the row)\n",
     });
     const stall = JSON.parse(readFileSync(`${dir}/stall.json`, "utf8"));
     expect(stall).toHaveLength(1);
-    expect(stall[0]).toMatchObject({ round: "2", reason: "both drop the row" });
+    expect(stall[0]).toMatchObject({ round: "1", reason: "both drop the row" });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -440,11 +431,6 @@ test("ready follows a converged status cached by an older gate whose round no lo
     expect(gate("verify", "1").out).toStartWith("blocked:");
 
     expect(gate()).toMatchObject({ exit: 0, out: "review loop: converged\n" });
-    expect(gate("ready")).toMatchObject({
-      exit: 1,
-      out: "minor left: a.py: Round one minor\nreview loop: stays draft (the minor pass has not run on the 1 minor finding(s) of round-1.json)\n",
-    });
-    writeFileSync(`${dir}/minor-pass`, "");
     expect(gate("ready")).toMatchObject({ exit: 0, out: "minor left: a.py: Round one minor\nreview loop: ready\n" });
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -795,6 +781,44 @@ test("needsSecurityReview skips slices containing only tests, fixtures, or docs"
   expect(needsSecurityReview(["requirements.txt"])).toBe(true);
   expect(needsSecurityReview(["package.json"])).toBe(true);
 });
+
+test("needsReReviewSecurity runs only when an earlier security finding or new non-test file is in the slice", () => {
+  expect(needsReReviewSecurity(["src/a.ts"], new Set(), new Set())).toBe(false);
+  expect(needsReReviewSecurity(["src/a.ts"], new Set(["src/a.ts"]), new Set())).toBe(true);
+  expect(needsReReviewSecurity(["src/a.ts"], new Set(), new Set(["src/a.ts"]))).toBe(true);
+  expect(needsReReviewSecurity(["src/a.test.ts"], new Set(["src/a.test.ts"]), new Set(["src/a.test.ts"]))).toBe(false);
+});
+
+test("re-review uses incremental patches, RE_REVIEW_TASK, and skips security unless prior security findings or new files exist", () => {
+  const { root, repo, dir, git, mustGate, verified, round } = gateRepo();
+  try {
+    writeFileSync(`${repo}/a.py`, "x = 1\ny = 2\n");
+    git("commit", "-qam", "round 1 feature");
+    round(1, [{ severity: "major", title: "Fix x" }]);
+
+    // Round 2 edits only a.py: incremental patch shows x=1 -> x=10 (not x=0 -> x=10), uses RE_REVIEW_TASK, skips sec-A.
+    writeFileSync(`${repo}/a.py`, "x = 10\ny = 2\n");
+    git("commit", "-qam", "round 2 fix");
+    verified(2);
+    expect(mustGate("slice", "2").split("\n").filter(Boolean)).toEqual(["A"]);
+    const r2Prompt = readFileSync(`${dir}/round-2/review-A.prompt`, "utf8");
+    expect(r2Prompt).toContain(RE_REVIEW_TASK);
+    expect(r2Prompt).toContain("incremental diff since round-1");
+    const r2Patch = readFileSync(`${dir}/round-2/slice-A.patch`, "utf8");
+    expect(r2Patch).toContain("-x = 1");
+    expect(r2Patch).toContain("+x = 10");
+    expect(r2Patch).not.toContain("-x = 0");
+
+    // Adding a brand-new non-test file in round 2 re-enables sec-A.
+    writeFileSync(`${repo}/auth.py`, "def check(): return True\n");
+    git("add", "auth.py");
+    git("commit", "-qam", "add auth");
+    verified(2);
+    expect(mustGate("slice", "2").split("\n").filter(Boolean)).toEqual(["A", "sec-A"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 60_000);
 
 test("fast mode skips UI browser requirement during review rounds, never converges, and prompts full verification once clean", () => {
   expect(

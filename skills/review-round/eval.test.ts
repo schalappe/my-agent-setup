@@ -73,6 +73,7 @@ test("the starter cases load and build the real reviewer prompts", () => {
     "cheapest-road-to-green",
     "clean-pagination-fix",
     "clean-refactor-with-guide",
+    "clean-retry-after-deadline",
     "date-only-parsed-as-utc",
     "memo-key-misses-locale",
     "pagination-one-based-offset",
@@ -102,7 +103,7 @@ test("eval.ts --dry-run builds every starter case without calling the peer, and 
   const run = (...args: string[]) => Bun.spawnSync(["bun", join(import.meta.dir, "eval.ts"), ...args]);
   const dry = run("--dry-run");
   expect(dry.exitCode).toBe(0);
-  expect(dry.stdout.toString().trim().split("\n").filter((line) => line.includes("\tbuilt\t"))).toHaveLength(9);
+  expect(dry.stdout.toString().trim().split("\n").filter((line) => line.includes("\tbuilt\t"))).toHaveLength(10);
   expect(run("--dry-run", "--model", "gpt-6.2-sol", "--effort", "medium").exitCode).toBe(0);
   const badEffort = run("--dry-run", "--effort", "high");
   expect(badEffort.exitCode).toBe(2);

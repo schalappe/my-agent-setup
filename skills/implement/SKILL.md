@@ -2,12 +2,12 @@
 name: implement
 description: "Use when the user wants one ticket, or a spec and its tickets, implemented end to end through subagents."
 disable-model-invocation: true
-argument-hint: "<issue>... [max rounds, default 5] [send|stop|full]"
+argument-hint: "<issue>... [max rounds, default 4] [send|stop|full]"
 ---
 
 Implement the named issue(s): one ticket, or a spec forming a **task graph** (blocking edges give a ready **frontier**). Each parent stands for all its open sub-issues at every depth; closed issues count as done; two or more open tickets use the **spec shape**.
 
-A trailing `[M] send|stop|full` sets `review-round`'s optional max rounds (bare integer `M`, default `5`; issues take `#` or a URL) and `End`: continue past the draft PR through the review loop until ready to merge (`stop`), merged when no open decisions remain (`send`), or merged with recommended defaults and auto-filed issues (`full`), opening the draft PR at step 4 regardless of tracker. Only the user's invocation sets `End`. Fetch each reference and state its title before starting; ask if ambiguous. If no issue tracker is configured, tell the user to run `/setup-repo`.
+A trailing `[M] send|stop|full` sets `review-round`'s optional max rounds (bare integer `M`, default `4`; issues take `#` or a URL) and `End`: continue past the draft PR through the review loop until ready to merge (`stop`), merged when no open decisions remain (`send`), or merged with recommended defaults and auto-filed issues (`full`), opening the draft PR at step 4 regardless of tracker. Only the user's invocation sets `End`. Fetch each reference and state its title before starting; ask if ambiguous. If no issue tracker is configured, tell the user to run `/setup-repo`.
 
 ## Main is the conductor
 
