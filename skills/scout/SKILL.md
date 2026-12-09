@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Scout
 
-A ticket states a goal (point A to point B). It rarely states the **fog of war** (what the implementer must know about the current codebase to reach B cleanly without breaking existing behavior or contradicting established rules). Scout maps that fog before implementation starts and changes no code. It ends with a coherent, self-contained ticket an unattended agent can finish in one session without scope creep, or with the ticket retired.
+A ticket states a goal (point A to point B). It rarely states the **fog of war** (what the implementer must know about the current codebase to reach B cleanly without breaking existing behavior or contradicting established rules). Scout maps that fog before implementation starts and changes no code. It ends with a coherent, self-contained ticket an unattended agent can finish in one session without stopping to ask questions, or with the ticket retired.
 
 Scout is the only path to `ready-for-agent`. It takes any open ticket, whatever its label, including one already marked `ready-for-agent`. `triage` sends its real tickets here.
 
@@ -14,13 +14,15 @@ Scout is the only path to `ready-for-agent`. It takes any open ticket, whatever 
 
 Read the repo's `docs/agents/issue-tracker.md` and `docs/agents/triage-labels.md` first. They win over this skill. If either doc is missing, tell the user to run `/setup-repo`.
 
-The cold read (step 4) runs on GPT-6.2 Sol per [model roles](../review-round/harness.md#model-roles). Check its route before step 1 via `orchestrator_capabilities` under T3 Code. If it is unavailable, stop and tell the user.
+The cold read (step 4) runs on **`gpt-6.2-sol`** (`medium`) per [model roles](../review-round/harness.md#model-roles). Check its route before step 1 via `orchestrator_capabilities` under T3 Code. If it is unavailable, stop and tell the user.
+
+**Wave cap:** scout at most **5 tickets per session**. If more are requested, split into domain-cohesive waves of 3–5 and tell the user which wave runs first.
 
 ## Outcomes
 
 | Outcome | Meaning | Tracker action |
 |---|---|---|
-| ready | The fog checklist is answered, the cold read is clean, and no decision is open | rewrite the body (and title if scope changed), label `ready-for-agent` |
+| ready | The fog checklist + 5 proofs are answered, the cold read is clean, and no decision is open | rewrite the body (and title if scope changed), label `ready-for-agent` |
 | split | Exceeds one agent session of work (XL) or the repo's PR size limit | rewrite as parent, file the minimum vertical child tickets needed, each scouted to ready |
 | blocked | Ready, but another ticket must land first | rewrite, wire the native blocking edge, label `ready-for-agent` |
 | needs-info | A decision only the reporter or the business can make | post the open questions, label `needs-info` |
@@ -32,28 +34,62 @@ When the fog is too thick for one ticket (the destination itself is undecided), 
 
 ## Steps
 
-1. **Read.** Read the whole ticket (body, comments, labels, dates) and every linked ticket on every tracker. Treat earlier scout or triage notes as established. If the ticket carries `ready-for-agent`, swap that label for `needs-triage` now and tell the user, so no agent picks it up during scouting. This is the only tracker change before step 6. Record the base commit (`git rev-parse --short origin/<default branch>`) and create a temp dir (`d=$(mktemp -d)`) to record `updatedAt` timestamps on GitHub: `bun ~/.agents/skills/scout/check-coherence.ts <owner/repo> <issue>... --record "$d/snapshot.json"`. If a target was edited minutes ago or looks actively scouted in another session, flag it to the user before duplicating work.
+1. **Fetch & baseline.** Record the base commit (`git rev-parse --short origin/<default branch>`), create a temp dir (`d=$(mktemp -d)`), and fetch all targets, comments, linked sub-issues, open PRs, and `updatedAt` timestamps in one command:
+   ```bash
+   bun ~/.agents/skills/scout/check-coherence.ts <owner/repo> <issue>... --fetch "$d"
+   ```
+   This writes `$d/issue-<n>.md`, `$d/open-prs.json`, `$d/summary.json`, and `$d/snapshot.json`. Treat earlier scout or triage notes as established. If any target prints `HAS_READY_LABEL`, swap `ready-for-agent` for `needs-triage` now and tell the user so no agent picks it up during scouting (only tracker write before step 6). If any target prints `EDITED_<n>m_AGO`, flag it before duplicating work.
 
-2. **Map the fog for A → B.** Work through the [fog checklist](#fog-checklist) against the current code, open PRs, the governing domain docs, and primary sources (local copies first, then the web). Check overlap with open PRs and sibling tickets in the same scout batch; leave distant backlog tickets alone unless a direct dependency exists. When you scout several tickets, give each ticket, or each group of tickets with one root cause, to a read-only subagent on `claude-sonnet-5-5` (or `gpt-6.2-sol`, never Opus). Brief it with the ticket, the base commit, the docs that govern the area, the checklist, and the evidence labels. Re-check yourself every claim that changes an outcome (fixed, duplicate, conflict, wontfix) before keeping it. Done when every checklist item has an answer with its evidence label, or `n/a` with the reason.
+2. **Map the fog & draft in parallel.** Work through the [5 mandatory code proofs](#5-mandatory-code-proofs) and [fog checklist](#fog-checklist) against the current code, `$d/open-prs.json`, governing domain docs, and primary sources (local copies first, then web).
+   - **Parallel workers:** dispatch **one read-only worker per ticket** on **`claude-sonnet-5-5`** (`medium`, never Opus) via `delegate_task` (`mode: "async"`). Keep each worker to one ticket (pair two tiny XS/S tickets only when they touch the exact same file; never stack two heavy tickets on one worker). For a single XS/S ticket, Main may map and draft directly in ≤ 10 targeted reads.
+   - **Worker deliverables:** brief each worker with `$d/issue-<n>.md`, `$d/open-prs.json`, the base commit, the governing docs, the 5 proofs + fog checklist, and the `agent-ready-issue` template. Each worker **writes `$d/draft-<n>.md` directly** ([Ticket body](#ticket-body)) and replies with a compact summary: proposed outcome, `OPEN DECISIONS` (≤ 5 lines), and `SURFACES TOUCHED`.
+   - **Wave synchronization:** wait for every worker in the wave to finish before synthesizing—process the batch once instead of reacting on every individual wakeup. Re-check yourself every claim that changes an outcome (`fixed`, `duplicate`, `conflict`, `wontfix`).
+   - Done when every ticket has `$d/draft-<n>.md` and every checklist item has an answer with its evidence label, or `n/a` with the reason.
 
-3. **Settle decisions.** For each open decision that actually changes this implementation, find what the governing docs, ADRs, primary texts, and existing module conventions say. Then ask the user with the ask tool. Give one decision per question, the options, your recommendation with its citation, and one concrete example, in the words the UI or glossary uses. Explain the stakes in plain terms first, because a decision the user cannot follow is not settled. A decision only the reporter or the business can make becomes a needs-info question. Done when no decision that changes the implementation is open, or each remaining one is a needs-info question.
+3. **Settle decisions (single round, user's language).** For every open decision that actually changes implementation, check governing docs, ADRs, primary texts, and module conventions first. Then ask the user **all open decisions for the wave in one batched ask-tool call**, **in the user's language** (French when the user writes in French). Give one decision per question, the options, your recommendation with its citation, and one concrete example in UI/glossary words. Explain stakes in plain terms first. A decision only the reporter or business can make becomes a `needs-info` question.
+   - When the wave has no destructive or structural actions (`close`, `wontfix`, `duplicate`, `XL split`), state that answering settles the decisions and authorizes direct GitHub application once Cold Read is clean.
+   - Apply the user's choices to the affected `$d/draft-<n>.md` files before step 4. Done when no implementation-changing decision remains open.
 
-4. **Cold read (one pass, blockers only).** Draft each body ([Ticket body](#ticket-body)) to `$d/draft-<n>.md` and run `bun ~/.agents/skills/scout/check-coherence.ts <owner/repo> <issue>... --draft <n>:$d/draft-<n>.md` to catch unwired prose blockers, non-self-contained back-references, and batch shared surfaces before dispatching the peer. The cold read runs on **`gpt-6.2-sol`** (`medium`) per [model roles](../review-round/harness.md#model-roles). Write the draft with the brief below to `$d/cold-read-N.prompt`. Dispatch a fresh read-only peer on it under T3 Code via `delegate_task` (`mode: "async"`, follow `next`, the GPT-6.2 Sol route with `reasoningEffort: "medium"`) told to read that file and work read-only in the repo. A different model family reads the draft, so it does not share the drafter's blind spots. The peer gets the draft and the repo only: none of your notes, none of this conversation. Brief: *play the implementer and list only real blockers—false assumptions about the current code, contradicting contracts, or untestable acceptance criteria. Skip edge-case wishlists, adjacent cleanups, and repo-wide refactors.* If a cold read fails or makes 0 tool calls (`t3_thread_read(view: "activity")`), rerun once with a fresh peer, then stop and tell the user—never treat a failed or zero-tool-call run as clean. Fix each confirmed blocker in the draft from evidence, or settle it as a decision (step 3). Re-run a second cold read on `gpt-6.2-sol` only if a ticket's contract changed fundamentally.
+4. **Cold read (one pass, blockers only).** Run the coherence check and auto-generate cold-read prompts in one command:
+   ```bash
+   bun ~/.agents/skills/scout/check-coherence.ts <owner/repo> <issue>... \
+     --draft <n>:$d/draft-<n>.md ... --write-prompts "$d" --base <commit>
+   ```
+   `--draft` automatically scans all open `ready-for-agent` tickets (`--all-ready`) for cross-session shared-surface conflicts, checks unwired prose blockers and back-references, and writes `$d/cold-read-<n>.prompt` for every draft. Fix any hard error before dispatching peers.
+   - **Dispatch:** launch fresh read-only **`gpt-6.2-sol`** (`medium`) peers in parallel via `delegate_task` (`mode: "async"`, follow `next`), each told to read `$d/cold-read-<n>.prompt` and work read-only in the repo. The peer sees only the prompt file and the repo—none of your notes or this conversation.
+   - **Reliability:** if a cold read fails or makes 0 tool calls (`t3_thread_read(view: "activity")`), rerun once with a fresh peer, then stop and tell the user—never treat a failed or zero-tool-call run as clean.
+   - **Single fix pass:** wait for all cold reads in the wave to complete, then fix all confirmed blockers across the drafts in one pass (or settle any newly discovered owner decision in step 3). Re-run a second cold read on `gpt-6.2-sol` **only** if a ticket's contract changed fundamentally.
+   - **Cross-ticket pass (batch only):** run one combined read-only `gpt-6.2-sol` (`medium`) pass only when multiple tickets in the wave are meant to land together and share surfaces, to catch contradicting contracts, broken intermediate states, and missing `blocked_by` edges.
 
-   **Cross-ticket pass (batch only).** Run one combined read-only GPT-6.2 Sol (`reasoningEffort: "medium"`) pass only when scouting a multi-ticket batch meant to land together, over those drafts and their proposed `blocked_by` graph. Brief: find contradicting contracts, broken intermediate states, and missing `blocked_by` edges within the batch. Resolve confirmed blockers before step 5.
+5. **Confirm or auto-apply.**
+   - **Auto-apply (proceed straight to step 6)** when every ticket in the wave is `ready`, `blocked`, or `needs-info`, all step 3 decisions are settled, and step 4 is clean. GitHub edits are versioned and reversible, so no extra "go" round-trip is needed.
+   - **Show the plan and wait for the user's go** only when the wave includes a destructive or structural action (`close`, `fixed`, `duplicate`, `wontfix`, `XL split`), or when step 4 surfaced an unresolved owner decision.
 
-5. **Show the plan.** Give the outcome with its evidence, the rewritten body (and title if changed), the landing order and `blocked_by` edges, and every tracker action you will take: labels, closures, new tickets (if XL split), parent updates, and comments. Wait for the user's go; apply their corrections.
+6. **Act (crash-safe batch apply).** Write `$d/plan.json` (actions + optional `createChildren`, matching the schema in `check-coherence.ts`) and run:
+   ```bash
+   bun ~/.agents/skills/scout/check-coherence.ts <owner/repo> <issue>... \
+     --check-snapshot "$d/snapshot.json" --apply "$d/plan.json"
+   ```
+   The script enforces the concurrent-edit guard first (aborts with 0 writes if any `updatedAt` moved since step 1—compare with live and ask the user before overwriting), then applies in crash-safe order:
+   1. Rewrite bodies and titles (body is the sole contract; never leave coordination rules only in a comment).
+   2. Create any XL split child tickets and attach them to their parent.
+   3. Wire native `blocked_by` edges.
+   4. Set labels and close retired/duplicate/wontfix tickets last.
+   5. Post closing comments: outcome, what changed, decisions taken (with who took them), and which peer (`GPT-6.2 Sol`) cold-read this version at the base commit.
 
-6. **Act**, in this order, so a crash never leaves a ticket marked ready with a stale body:
-   1. **Concurrent-edit guard.** On GitHub, run `bun ~/.agents/skills/scout/check-coherence.ts <owner/repo> <issue>... --check-snapshot "$d/snapshot.json"`. If any ticket to edit changed since step 1, stop on it, compare with the live version, and ask the user which decision wins instead of overwriting.
-   2. **Body is the sole contract.** Rewrite each body ([Ticket body](#ticket-body)) and update its **title** whenever scope or outcome changed. Put every scope boundary, ordering rule, and contract detail in the body—never leave coordination rules only in a comment. On a tracker the repo doc declares as the business or reporter tracker, keep the reporter's text and post the result as a comment in that tracker's language instead.
-   3. File any XL split child tickets, update parent summaries, wire native `blocked_by` edges (per `docs/agents/issue-tracker.md`), and close duplicates and retired tickets.
-   4. Set the outcome's label last.
-   5. Comment on every tracker involved: the outcome, what changed in the ticket, the decisions taken with who took them, and (when step 4 ran) which peer (`GPT-6.2 Sol`) cold-read this version at the base commit.
+   On a tracker the repo doc declares as the business or reporter tracker, keep the reporter's text and post the result as a comment in that tracker's language instead.
 
-Done when every tracker involved shows the outcome, the updated title/parent/blocking edges, the label or state, and the comment.
+   End by reporting what was applied (outcomes, titles/edges/labels updated, decisions settled, cold-read peer and base commit). A second run starts from the existing **Scout map**: re-check areas that moved since its base commit and keep the rest.
 
-A second run starts from the existing **Scout map**: it re-checks the areas that changed since its base commit and keeps the rest.
+## 5 mandatory code proofs
+
+Every Step 2 worker must verify these five mechanical invariants in the code before writing `$d/draft-<n>.md`. They eliminate the main causes of Cold Read blockers and post-scout `/implement` stops:
+
+1. **Red-before-green test proof.** Verify the named test fixture actually fails on `base` before the fix: check fixture dates (`validTill`, accrual dates), currency decimals, JSON `null` handling in the test HTTP client, accounting entry grouping (`verifyTRJournalEntries`), and whether the harness can send the required payload.
+2. **Caller & bypass sweep.** List every caller of each touched method, DTO, or enum—including undo, waiver, replay, batch/COB, and template endpoints—and confirm none bypasses the rule or breaks.
+3. **Exact API, error & serialization contract.** Verify actual HTTP status codes, `parameterName` values, validation precedence when multiple checks fail, and Jackson/JSON null-omission rules.
+4. **Transaction, lock & execution order.** Confirm validation runs before any money-moving write, lock acquisition order cannot deadlock with concurrent flows (e.g. undo vs COB), and rollback / maker-checker audit rows behave as claimed.
+5. **Permissions & explicit input→output table.** Check required permissions on every touched read and write. Express every hostile-state rule as a concrete `input → expected output` table—zero ambiguous prose (never write vague phrases like *"keeps its amount"* without exact values).
 
 ## Fog checklist
 
@@ -68,12 +104,12 @@ Answer each item for the ticket's path from today's code (point A) to its stated
 - **Reach.** The entry points, readers, and writers that must change for this ticket to work without breaking existing callers.
 - **Data.** What the change needs, whether it exists today, whether a migration is required, and what happens to existing records.
 - **Expected values.** Concrete numbers and outputs the acceptance criteria need, with arithmetic where relevant. Cover the domain edges that directly affect this behavior.
-- **Hostile states.** Only the failure, retry, concurrency, or legacy-data cases that can realistically break this change. State the expected behavior in the body or settle it as a decision; skip speculative sweeps of unrelated sibling actions.
-- **Consistency.** Check the criteria against each other, against the repo's conventions (`AGENTS.md`, UI rules), and against open PRs or siblings in the same batch. Read a blocked ticket against the code as its blockers will leave it.
-  - *Shared-surface ordering:* wire native `blocked_by` edges only between tickets in the same wave that genuinely rewrite the same method, contract, or schema.
+- **Hostile states.** Only the failure, retry, concurrency, or legacy-data cases that can realistically break this change. State expected behavior as an explicit input→output table or settle it as a decision; skip speculative sweeps of unrelated sibling actions.
+- **Consistency.** Check the criteria against each other, against the repo's conventions (`AGENTS.md`, UI rules), against open PRs, and against open `ready-for-agent` tickets touching the same files (`SHARED_SURFACE`). Read a blocked ticket against the code as its blockers will leave it.
+  - *Shared-surface ordering:* wire native `blocked_by` edges only between tickets that genuinely rewrite the same method, contract, or schema.
   - *Out of scope means no:* `Out of scope` states what this ticket intentionally leaves untouched—no follow-up ticket is required. File a new `needs-triage` ticket for a side finding **only** for a confirmed data-loss, financial-corruption, or security bug; note minor findings in one line in the closing comment or drop them.
   - *Self-contained body:* write every rule in full in this ticket's body; never delegate it via "same as `#X`".
-- **Feasibility.** A criterion that depends on something the repo does not control (a model, a browser, a platform, an upstream library, an external service) needs **live** evidence that it can pass, or a decision on the fallback when it does not.
+- **Feasibility & live smoke gate.** A criterion that depends on something the repo does not control (a model, a browser, a platform, an upstream library, an external service) needs **live** evidence that it can pass, or a fallback decision. For any **framework/runtime upgrade, DDL migration, or test-harness ticket**, run one targeted live check of the affected gate (e.g. targeted SpotBugs, Liquibase DDL gate, or 1 COB/integration test) in step 2 so runtime/gate breaks surface before `ready-for-agent`.
 - **Authorizations.** What the run will need that only the user grants: a migration that deletes data and its override label, a reset of a shared local stack, a deploy or any change outside the repo, a final verification longer than an hour. Settle each as a decision, so the run never stops to ask for it.
 - **Root cause** (bugs). Pinned with evidence, or ranked hypotheses with the evidence for each and the cheapest way to tell them apart.
 - **Tests.** Which existing tests pin today's behavior and will break or contradict the ticket; which new tests are needed, at which seam; which harness runs them, on what infrastructure, in how much wall-clock time. When acceptance is expensive, find a cheaper faithful check.
