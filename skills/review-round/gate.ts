@@ -806,13 +806,23 @@ function stripAnsi(line: string): string {
 // gates.sh mechanical violations.
 export function extractFailedTests(logText: string): Set<string> {
   const failed = new Set<string>();
-  let currentClass: string | undefined;
+  // Parallel Gradle tasks (Kari's integration shards) interleave their output in blocks, each opened by a
+  // "> Task :path" line, and a shard resumes without repeating its class header, so the class is tracked per task.
+  const classByTask = new Map<string, string>();
+  let currentTask = "";
   // Gradle loggers may append a duration after FAILED, e.g. "(8.8s)", "(350ms)" or "(1m 2s)".
   const duration = String.raw`(?:\s+\((?:\d+(?:\.\d+)?(?:ms|s|m|h)\s*)+\))?`;
   const junitFailed = new RegExp(String.raw`^([\w.$]+\s+>\s+.+?)\s+FAILED${duration}$`);
   const testLoggerFailed = new RegExp(String.raw`^Test\s+(.+?)\s+FAILED${duration}$`);
   for (const raw of logText.split(/\r?\n/)) {
     const line = stripAnsi(raw).trim();
+    const task = /^>\s*Task\s+(:[\w:-]+)(?:\s+(.+))?$/.exec(line);
+    if (task) {
+      currentTask = task[1]!;
+      // Test-task failures are already reported per test; a non-test task failure (SpotBugs, compile) has no other trace.
+      if (task[2] === "FAILED" && !currentTask.endsWith(":test")) failed.add(`task:${currentTask}`);
+      continue;
+    }
     // "FAILED scenario: <file> > <scenario>" keeps spaces in its key; the pytest rule below would cut it at "scenario:".
     const scenario = /^FAILED scenario:\s+(.+)$/.exec(line);
     if (scenario) {
@@ -831,10 +841,11 @@ export function extractFailedTests(logText: string): Set<string> {
     }
     const classHeader = /^([a-z][\w$]*(?:\.[a-zA-Z_][\w$]*)*\.[A-Z][\w$]*)$/.exec(line);
     if (classHeader) {
-      currentClass = classHeader[1]!;
+      classByTask.set(currentTask, classHeader[1]!);
       continue;
     }
     const testLogger = testLoggerFailed.exec(line);
+    const currentClass = classByTask.get(currentTask);
     if (testLogger && currentClass) {
       failed.add(`${currentClass} > ${testLogger[1]!.trim()}`);
       continue;
@@ -842,11 +853,6 @@ export function extractFailedTests(logText: string): Set<string> {
     const pytest = /^FAILED\s+(\S+)/.exec(line);
     if (pytest) {
       failed.add(pytest[1]!.trim());
-      continue;
-    }
-    const task = /^>\s*Task\s+(:[\w:-]+)\s+FAILED$/.exec(line);
-    if (task && !task[1]!.endsWith(":test")) {
-      failed.add(`task:${task[1]!}`);
       continue;
     }
     if (line.startsWith("mechanical:") && line !== "mechanical: ok") {

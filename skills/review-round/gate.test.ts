@@ -131,6 +131,41 @@ test("a rich-console Gradle log yields the same failures as the plain log of the
   });
 });
 
+test("interleaved Gradle shard output attributes each test-logger failure to its own task's class", () => {
+  const loanClass = "org.apache.fineract.integrationtests.ClientLoanIntegrationTest";
+  const importClass = "org.apache.fineract.integrationtests.loan.LoanImportHandlerTest";
+  const shardedPr = [
+    "> Task :integration-tests:shard-2:test",
+    loanClass,
+    "  Test testDisburse() PASSED (1.2s)",
+    "> Task :integration-tests:shard-1:test",
+    importClass,
+    "  Test testImport() PASSED (0.4s)",
+    "> Task :integration-tests:shard-2:test",
+    "  Test testLoanSchedule() FAILED (5.3s)",
+    "> Task :integration-tests:shard-1:test",
+    "  Test testImportRejected() FAILED",
+    "> Task :integration-tests:shard-2:test FAILED",
+    "> Task :fineract-provider:spotbugsMain FAILED",
+  ].join("\n");
+  expect(extractFailedTests(shardedPr)).toEqual(
+    new Set([
+      `${loanClass} > testLoanSchedule()`,
+      `${importClass} > testImportRejected()`,
+      "task::fineract-provider:spotbugsMain",
+    ]),
+  );
+  // The targeted base run of the same test, unsharded, covers the shard failure.
+  const unshardedBase = ["> Task :integration-tests:test", loanClass, "  Test testLoanSchedule() FAILED (4.9s)"].join("\n");
+  expect(failuresCoveredByBase(shardedPr.split("\n").slice(0, 8).join("\n"), unshardedBase)).toEqual({
+    covered: true,
+    newFailures: [],
+  });
+  // Without task headers, the last class header still owns the following lines.
+  const unsharded = [loanClass, "  Test a() FAILED", importClass, "  Test b() FAILED"].join("\n");
+  expect(extractFailedTests(unsharded)).toEqual(new Set([`${loanClass} > a()`, `${importClass} > b()`]));
+});
+
 test("diffBloat and postResumeDivergence stall runaway loops", () => {
   expect(
     diffBloat([
