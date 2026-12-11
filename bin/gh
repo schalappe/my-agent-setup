@@ -1,7 +1,22 @@
 #!/usr/bin/env bash
 # Wrapper around /usr/bin/gh: on ntaama/kari-banking, `gh issue create` needs --milestone and --parent
-# (kari-banking docs/agents/issue-tracker.md). GH_ISSUE_NO_PARENT=1 exempts the parent, for creating a parent issue.
-real=/usr/bin/gh
+# (kari-banking docs/agents/issue-tracker.md#choosing-a-parent). GH_ISSUE_NO_PARENT=1 exempts the parent, for creating
+# a grouping issue. The parent must be an open grouping issue ("Area: theme" title): a deliverable ticket
+# (Conventional Commit title) or a closed issue turns into a catch-all for follow-ups found while implementing it.
+# GH_ISSUE_TICKET_PARENT=1 allows a deliverable ticket as parent, for a planned split of that ticket only.
+# The real gh is the first one on PATH that is not this wrapper (/usr/bin on Linux, Homebrew on macOS).
+real=""
+while IFS= read -r candidate; do
+  case "$candidate" in */.local/bin/gh | */.agents/bin/gh) continue ;; esac
+  real="$candidate" && break
+done < <(type -ap gh)
+[[ -n "$real" ]] || { echo "gh wrapper: no real gh found on PATH" >&2; exit 127; }
+
+list_grouping_issues() {
+  "$real" api graphql --paginate -f query='query($endCursor:String){search(query:"repo:ntaama/kari-banking is:issue is:open", type:ISSUE, first:100, after:$endCursor){pageInfo{hasNextPage endCursor} nodes{... on Issue{number title subIssuesSummary{total}}}}}' \
+    --jq '.data.search.nodes[] | select(.subIssuesSummary.total > 0) | select(.title | test("^(feat|fix|refactor|perf|test|docs|build|ci|chore|revert|research)(\\(.*\\))?!?:") | not) | "  #\(.number)  \(.title)"' 2>/dev/null | sort -t'#' -k2 -n
+}
+
 if [[ "${1:-}" == issue && "${2:-}" == create ]]; then
   repo="" milestone="" parent=""
   args=("$@")
@@ -22,8 +37,33 @@ if [[ "${1:-}" == issue && "${2:-}" == create ]]; then
     [[ -n "$parent" || "${GH_ISSUE_NO_PARENT:-}" == 1 ]] || missing+=" --parent"
     if [[ -n "$missing" ]]; then
       echo "gh issue create: every kari-banking issue needs a milestone and a parent; missing:$missing." >&2
-      echo "Pick the natural parent, or first create a fitting parent with GH_ISSUE_NO_PARENT=1 (docs/agents/issue-tracker.md)." >&2
+      echo "The parent is the grouping issue whose title covers the new issue's subject, not the ticket where you found it." >&2
+      echo "None fits: first create a grouping issue titled 'Area: theme' with GH_ISSUE_NO_PARENT=1 (docs/agents/issue-tracker.md#choosing-a-parent)." >&2
+      echo "Open grouping issues:" >&2
+      list_grouping_issues >&2
       exit 2
+    fi
+    if [[ -n "$parent" && "${GH_ISSUE_TICKET_PARENT:-}" != 1 ]]; then
+      parent_number="${parent##*/}"
+      parent_number="${parent_number#\#}"
+      info=$("$real" issue view "$parent_number" -R ntaama/kari-banking --json state,title --jq '"\(.state)\t\(.title)"' 2>/dev/null) || info=""
+      state="${info%%$'\t'*}" title="${info#*$'\t'}"
+      reason=""
+      if [[ -z "$info" ]]; then
+        reason="cannot read parent #$parent_number"
+      elif [[ "$state" != OPEN ]]; then
+        reason="parent #$parent_number is closed"
+      elif [[ "$title" =~ ^(feat|fix|refactor|perf|test|docs|build|ci|chore|revert|research)(\(.*\))?\!?: ]]; then
+        reason="parent #$parent_number is a deliverable ticket ('$title'), not a grouping issue"
+      fi
+      if [[ -n "$reason" ]]; then
+        echo "gh issue create: $reason." >&2
+        echo "Attach the new issue to the open grouping issue whose title covers its subject, or create one titled 'Area: theme' with GH_ISSUE_NO_PARENT=1." >&2
+        echo "Planned split of that ticket only: rerun with GH_ISSUE_TICKET_PARENT=1 (docs/agents/issue-tracker.md#choosing-a-parent)." >&2
+        echo "Open grouping issues:" >&2
+        list_grouping_issues >&2
+        exit 2
+      fi
     fi
   fi
 fi

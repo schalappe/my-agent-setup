@@ -13,7 +13,9 @@ Write GitHub issues as implementation contracts an AFK coding agent can complete
 
 2. **Write behavioral, durable text.** State what the system should do, not which files to edit. Name stable contracts (`TypeName`, command, API, config shape) when useful. Avoid file paths, line numbers, and procedural implementation steps. Done when the issue still makes sense after a refactor or rename.
 
-3. **Gate for agent-readiness.** The issue is ready only when every acceptance criterion is testable, edge/error behavior is covered where relevant, and out-of-scope blocks obvious gold-plating. If any gate fails, keep drafting or ask for the missing decision.
+3. **Place it by subject.** When the tracker groups issues under parents, pick the parent whose title covers this issue's subject, following the repo's tracker doc. The ticket where you found the problem is its parent only when this issue serves that ticket's acceptance criteria; when no parent covers the subject, create a grouping parent first. Done when the parent's title names this issue's subject.
+
+4. **Gate for agent-readiness.** The issue is ready only when every acceptance criterion is testable, edge/error behavior is covered where relevant, and out-of-scope blocks obvious gold-plating. If any gate fails, keep drafting or ask for the missing decision.
 
 ## Template
 
