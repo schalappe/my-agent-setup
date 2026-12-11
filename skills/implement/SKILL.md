@@ -35,7 +35,7 @@ On GitHub, a ticket's parent issue is the journal sessions share across machines
 
 1. Read the tickets/spec and their parent threads ([Journal](#journal)), and build the task graph (on GitHub: `bun ~/.agents/skills/implement/plan-graph.ts <owner/repo> <issue>...`). Record `git -C <main-checkout> status --porcelain` as baseline.
 2. *(Optional)* Dispatch an exploration subagent to save shared markdown notes outside the repo for implementers.
-3. Run the [plan critique](../review-round/harness.md#model-roles) on the tickets, spec, and task graph unless a peer already reviewed this version (for a single ticket, a clean cold read recorded by `/scout` on this version counts; multi-ticket specs still critique the combined spec and task graph on GPT-6.2 Sol). Resolve each objection before implementing.
+3. Run the [plan critique](../review-round/harness.md#model-roles) on the tickets, spec, and task graph unless a peer already reviewed this version (for a single ticket, a clean cold read recorded by `/scout` on this version counts; multi-ticket specs still critique the combined spec and task graph on GPT-6.2 Sol). Resolve each objection before implementing; an objection resolved by adding a guard, refusal, or exclusion to a list sends the ticket to [reframe](../review-round/stopped.md#reframe), not to a plan addendum.
 4. Create the worktree and branch, then post the [Journal](#journal) start comment:
    - **One ticket**: a feature branch; the implementer works on it directly.
    - **Spec shape**:

@@ -30,7 +30,7 @@ The cold read (step 4) runs on **`gpt-6.2-sol`** (`medium`) per [model roles](..
 | duplicate | Another ticket covers it | merge its unique facts into the survivor, close as duplicate |
 | wontfix | Contradicts the governing rules, or out of the product's scope | comment with the citation, label `wontfix`, close |
 
-When the fog is too thick for one ticket (the destination itself is undecided), say so and point to `/wayfinder`.
+When the fog is too thick for one ticket (the destination itself is undecided, or the ticket's invariant needs a redesign of the engine it sits on), say so and point to `/wayfinder`.
 
 ## Steps
 
@@ -86,7 +86,7 @@ When the fog is too thick for one ticket (the destination itself is undecided), 
 Every Step 2 worker must verify these five mechanical invariants in the code before writing `$d/draft-<n>.md`. They eliminate the main causes of Cold Read blockers and post-scout `/implement` stops:
 
 1. **Red-before-green test proof.** Verify the named test fixture actually fails on `base` before the fix: check fixture dates (`validTill`, accrual dates), currency decimals, JSON `null` handling in the test HTTP client, accounting entry grouping (`verifyTRJournalEntries`), and whether the harness can send the required payload.
-2. **Caller & bypass sweep.** List every caller of each touched method, DTO, or enum—including undo, waiver, replay, batch/COB, and template endpoints—and confirm none bypasses the rule or breaks.
+2. **Caller & bypass sweep.** List every caller of each touched method, DTO, or enum—including undo, waiver, replay, batch/COB, and template endpoints—and confirm each crosses the seam that enforces the [Frame](#fog-checklist) invariant, so none bypasses the rule or breaks. A sweep that ends in a list of commands to refuse is the misfit the Frame item names, not a finished proof.
 3. **Exact API, error & serialization contract.** Verify actual HTTP status codes, `parameterName` values, validation precedence when multiple checks fail, and Jackson/JSON null-omission rules.
 4. **Transaction, lock & execution order.** Confirm validation runs before any money-moving write, lock acquisition order cannot deadlock with concurrent flows (e.g. undo vs COB), and rollback / maker-checker audit rows behave as claimed.
 5. **Permissions & explicit input→output table.** Check required permissions on every touched read and write. Express every hostile-state rule as a concrete `input → expected output` table—zero ambiguous prose (never write vague phrases like *"keeps its amount"* without exact values).
@@ -94,6 +94,8 @@ Every Step 2 worker must verify these five mechanical invariants in the code bef
 ## Fog checklist
 
 Answer each item for the ticket's path from today's code (point A) to its stated goal (point B). Stay on that path—avoid speculative audits and side quests.
+
+- **Frame** (answer first; every other item builds on it). Restate the ticket's rule as an **invariant**: what must always hold in the system's state, in the governing text's words and `GLOSSARY.md` terms, plus the wrong direction that text forbids (which error is illegal, which is only a loss). Then find how the system holds that state: recorded once, or recomputed (replay, recalculation, batch). A ticket that records once a fact the system recomputes, or keeps its rule true by refusing a list of commands, is a **misfit**: an *unenforced invariant* in [`state-machine-audit`](../state-machine-audit/SKILL.md) terms. Write the invariant into the body with the one **seam** every path crosses to enforce it ([`codebase-design`](../codebase-design/SKILL.md): apply the deletion test to any guard), or settle the mismatch as a step 3 decision. A mechanism the reporter proposed is evidence, never the contract. Done when the body names the invariant, its source, and its enforcement seam.
 
 - **Relevance.** Is it already implemented in code, an open PR, or a closed ticket? Does an open PR or active sibling duplicate, contradict, or block it? Is it in the product's scope?
 - **Rules.** What do the domain docs, ADRs, and governing texts (regulation, accounting standards, contracts) require for this ticket? Cite section and source.

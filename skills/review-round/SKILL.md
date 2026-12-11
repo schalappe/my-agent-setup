@@ -35,6 +35,7 @@ Repeat up to `M` times: run steps 1–4 below, then `cd "$wt" && bun $gate`:
 - **Exit 0**: print the gate's verdict line and any `repeat:` / `hotspot:` lines.
   - `converged` → [hand over](handover.md).
   - `stalled` on `hotspot:` with no `$dir/stalls/` yet and rounds left in `M` → run [class fix](stopped.md#class-fix) without asking.
+  - `stalled` on `hotspot:` after a class fix on this PR (any file) → run [reframe](stopped.md#reframe).
   - `stalled` otherwise → run [stopped loop](stopped.md#stopped-loop).
 - **Exit 1**: run next round. When `gate` prints `review loop: reviews clean; run full verification next`, reviews have converged on the current tree—run the next round in **full** verification mode (heavy gates, integration/E2E suites, and live scenarios); since the tree did not change, `slice` will be empty and a green full verification converges immediately.
 - **Exit 2**: broken gate—print stderr and stop.

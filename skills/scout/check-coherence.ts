@@ -254,6 +254,7 @@ export function buildColdReadPrompt(issueNum: number, draftMarkdown: string, bas
     "- Contradicting contracts (conflicting HTTP codes, error `parameterName`, JSON null serialization, or criteria contradicting each other).",
     "- Untestable or false-pass acceptance criteria (tests/fixtures that would pass before the fix, unreachable states, unsupported harness payloads).",
     "- Missing permissions, authorizations, or hostile-state rules that would force the implementer to stop and ask.",
+    "- Misfit with the system: the rule is kept true by refusing or guarding a list of commands, or records once a fact the system recomputes (replay, recalculation, batch), instead of one invariant from the governing text enforced where every path passes. Name the invariant and the seam it needs.",
     "",
     "Skip edge-case wishlists, adjacent cleanups, and repo-wide refactors.",
     "Cite `path:line` for every blocker. If there are no real blockers, reply `CLEAN: 0 blockers`.",
