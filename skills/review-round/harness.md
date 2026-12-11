@@ -17,7 +17,7 @@ Roles are fixed regardless of harness or who wrote the code (human included). Se
 | Verdicts (`green`, `converged`, `stalled`, `ready`) | Deterministic | `gate.ts` over recorded files |
 
 - Call `orchestrator_capabilities` once per T3 thread before the first `delegate_task`. `trace.ts` parses both `t3_thread_read(view: "activity")` dumps and `peer.ts` JSONL traces.
-- **Plan critique**: write the plan/spec/tickets to a file and dispatch a read-only GPT-6.2 Sol (`reasoningEffort: "medium"`) peer asking for gaps, risks, and wrong assumptions. Resolve every objection before implementing.
+- **Plan critique**: write the plan/spec/tickets to a file and dispatch a read-only GPT-6.2 Sol (`reasoningEffort: "medium"`) peer asking for gaps, risks, and wrong assumptions, judged against the repo's `REVIEW.md` "What failure looks like" when present. List the design's load-bearing claims as numbered statements and have the peer confirm or refute each against code on the current base, with file:line citations. Resolve every objection before implementing.
 - **Why the split**: two distinct model families remove shared blind spots—Opus writes, while Sol critiques plans, cold-reads tickets, reviews every diff, verifies live, and runs headless `peer.ts` checks. Before moving a Codex review between effort levels, compare both on `eval.ts --model <model> --effort <level>`; the current cases are single-file defects, so add harder cases when a miss shows up in real use.
 
 ## Codex sandbox

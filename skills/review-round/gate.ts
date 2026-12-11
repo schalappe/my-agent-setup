@@ -37,6 +37,8 @@
 //   exec N [--base] -- <command>   runs <command> through $SHELL from the current directory (with --base, from the
 //                   same directory of the base worktree round-N/evidence/base), tees its output to
 //                   round-N/evidence/exec-<k>.log, and records round-N/exec/<k>.json. Exits with the command's code.
+//                   A command running `gradlew` first waits for any other one in the same worktree (flock on its git
+//                   dir): two Gradle builds in one checkout race on build/classes and fail on code they never broke.
 //   exec N --wait   waits up to WAIT_MINUTES for round N's running exec records, then prints every record. Exit 1 =
 //                   some still run.
 //   verify N        round N's verification outcome: `green`, `green (known failure on base: <cmd>)`, `red`, or
@@ -1149,7 +1151,11 @@ async function execCheck(round: number, base: boolean, words: string[]): Promise
   process.stdout.on("error", () => {});
   process.stderr.on("error", () => {});
   const began = performance.now();
-  const child = Bun.spawn([process.env.SHELL || "/bin/sh", "-c", command], { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const shell = [process.env.SHELL || "/bin/sh", "-c", command];
+  const gradleLock = /(^|[\s;&|(/])gradlew\b/.test(command) && Bun.which("flock")
+    ? ["flock", `${(await $`git rev-parse --absolute-git-dir`.cwd(cwd).text()).trim()}/gradle.lock`]
+    : [];
+  const child = Bun.spawn([...gradleLock, ...shell], { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   const log = Bun.file(record.log).writer();
   const pump = async (stream: ReadableStream<Uint8Array>, out: NodeJS.WriteStream) => {
     for await (const chunk of stream) {
