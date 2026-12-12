@@ -15,7 +15,7 @@ If no issue tracker is configured, tell the user to run `/setup-repo`.
 
 ### 1. Pin the fixed point
 
-Use the fixed point the user gave (SHA, branch, tag, `main`, `HEAD~5`); ask if omitted. Verify `git rev-parse <fixed-point>`, non-empty diff, and the GPT-6.3 Astra route (`orchestrator_capabilities` under T3).
+Use the fixed point the user gave (SHA, branch, tag, `main`, `HEAD~5`); ask if omitted. Verify `git rev-parse <fixed-point>`, non-empty diff, and the [Astra route](../review-round/harness.md#model-roles) (`orchestrator_capabilities` under T3: the `pi` provider offers it).
 
 Build one diff command (`git diff <fixed-point>...HEAD`) excluding generated files (`git check-attr linguist-generated diff`, generated clients/specs) via `':(exclude)<path>'` and record the excluded list + `git log <fixed-point>..HEAD --oneline`. Collect gate results and evidence paths; any missing or failing required gate blocks a clean verdict.
 
@@ -33,11 +33,11 @@ Write `standards.prompt`, `spec.prompt`, and `correctness.prompt` in `d=$(mktemp
 - **Correctness**: spec path/contents (when present). Ask to check callers outside the diff (`git grep`), UI/read states (loading, empty, error, refused, forbidden), write failure paths (validation, partial success, retry, concurrency), and dependency-bump changelogs/lockfiles on realistic production paths. Run condition-inversion mutations in a throwaway worktree of `HEAD` (removing it after) only when explicitly requested or when the diff alters critical financial/auth state-machine invariants. Zero findings is valid.
 
 Dispatch in parallel ([harness.md](../review-round/harness.md#harness-operations)):
-- **Under T3 Code**: `delegate_task` (`mode: "async"`) per axis on the GPT-6.3 Astra route (`reasoningEffort: "medium"`), reading `$d/<axis>.prompt` from repo root without editing tracked files. If an axis fails or `t3_thread_read(view: "activity")` shows 0 tool calls, rerun once then report failed.
+- **Under T3 Code**: `delegate_task` (`mode: "async"`) per axis on the Astra route (`thinking: "medium"`), reading `$d/<axis>.prompt` from repo root without editing tracked files. If an axis fails or `t3_thread_read(view: "activity")` shows 0 tool calls, rerun once then report failed.
 - **Outside T3 Code**:
   ```bash
   for axis in standards spec correctness; do
-    bun ~/.agents/skills/review-round/peer.ts --model gpt-6.3-astra --effort medium --access shell --add-dir "$d" --trace "$d/$axis.jsonl" \
+    bun ~/.agents/skills/review-round/peer.ts --model openai-codex/gpt-6.3-astra --effort medium --access shell --add-dir "$d" --trace "$d/$axis.jsonl" \
       < "$d/$axis.prompt" 2> "$d/$axis.log" > "$d/$axis.json" &
   done
   wait

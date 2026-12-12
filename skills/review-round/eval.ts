@@ -6,7 +6,7 @@
 //
 // A case runs the real prompt (gate.ts REVIEW_TASK or securityTask(), through buildReviewPrompt) via peer.ts, on
 // GPT-6.3 Astra (medium) unless --model/--effort pick another reviewer to compare against the same cases, with its cwd set to a temp dir that holds only its patches and slice bundle, so bare repo-relative paths do
-// not land in the caller's repo. This is not a sandbox: `codex -s read-only` still lets the reviewer read paths outside it.
+// not land in the caller's repo. This is not a sandbox: Pi has none, and its read access still reaches paths outside it.
 // --dry-run builds every prompt without calling the peer. --list prints the cases.
 // Exit 0 = every case passed; 1 = some failed (their temp dir, trace included, is kept and printed); 2 = bad CLI or
 // case, or a peer run that failed (a broken eval, not a regression).
@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildReviewPrompt, formatReviewGuide, isFinding, patchPath, REVIEW_TASK, type ReviewFinding, SEVERITIES, securityTask } from "./gate";
 import { EFFORTS, type Effort, type PeerOptions, runPeer } from "./peer";
-import { openedBundle, openedFile, patchHeader, printedText } from "./trace";
+import { openedFile, patchHeader, printedText } from "./trace";
 
 export type EvalCase = {
   id: string;
@@ -172,14 +172,12 @@ const schemaPath = fileURLToPath(new URL("./reviewer-schema.json", import.meta.u
 // it: its empty findings would otherwise pass every must_stay_clean case.
 async function runCase(evalCase: EvalCase, peer: PeerOptions): Promise<{ pass: boolean; reason: string }> {
   const root = mkdtempSync(join(tmpdir(), `review-eval-${evalCase.id}-`));
-  const { prompt, bundle, patches } = prepareCase(evalCase, root);
+  const { prompt, patches } = prepareCase(evalCase, root);
   const traceFile = join(root, "trace.jsonl");
   const { exit, trace } = await runPeer("read", prompt, traceFile, schemaPath, root, peer);
   if (exit !== 0 || trace.isError) throw new Error(`${evalCase.id}: peer run failed (exit ${exit}), trace in ${traceFile}`);
   const paths = Object.keys(evalCase.files);
-  const read =
-    openedBundle(trace.fullReads, bundle, paths) ||
-    patches.every((patch, i) => openedFile(trace.opened, patch) || printedText(trace.printed, evalCase.files[paths[i]]));
+  const read = patches.every((patch, i) => openedFile(trace.opened, patch) || printedText(trace.printed, evalCase.files[paths[i]]));
   const output = trace.output;
   const score = !isObject(output) || !Array.isArray(output.findings) || !output.findings.every(isFinding)
     ? { pass: false, reason: "no well-formed findings in the trace" }

@@ -88,7 +88,7 @@
 // previous reviewed round (plus unchanged files of its rejected findings) with RE_REVIEW_TASK, and run the security
 // pass only on slices that had an earlier security critical/major or add a new non-test file. Every prompt lists the findings earlier rounds rejected
 // or recorded as pre-existing, so they are not repeated. `reviewed N` passes a process when its trace
-// (review-<S>.jsonl, any engine trace.ts reads) ends with well-formed findings and reads every file of its slice; it
+// (review-<S>.jsonl, a trace trace.ts reads) ends with well-formed findings and reads every file of its slice; it
 // prints one line per process and `rerun: <names>` for the failures (exit 1). The verdict and `record` refuse a round
 // whose reviews do not pass this check.
 //
@@ -122,7 +122,7 @@ import { constants as osConstants, tmpdir } from "node:os";
 import { basename, join, relative } from "node:path";
 import { $ } from "bun";
 import { runPeer, SAME_DEFECT_PEER } from "./peer";
-import { openedBundle, openedFile, patchHeader, printedText, readTrace } from "./trace";
+import { openedFile, patchHeader, printedText, readTrace } from "./trace";
 import { isUiFile, TEST_FILE } from "./ui";
 
 export type Finding = { file: string; line: number; title: string; why: string };
@@ -182,9 +182,10 @@ Severity (pragmatic production bar — block only on real, reachable defects):
 - nit = style, naming, or a stale recipe/doc of a dev tool (a \`verify-<app>\` skill, a script's README) that the product never runs.
 Classify theoretical, synthetic, or ultra-rare edge cases (e.g. OS clock rollbacks, contrived multi-tab timing windows, extreme synthetic payloads outside trust boundaries) as minor or nit, never major.`;
 
-// What the gate accepts as proof that a reviewer read a patch (trace.ts): a search or a loop over a shell variable is
-// not a read, and reviewers skipped large test patches that way, which no rerun changed.
-const OPEN_RULE = `Print every patch of <slice> in full, test files included, and open surrounding source when needed. Its first line names the slice bundle: \`cat <bundle path>\`, with the absolute path exactly as listed and its output neither piped nor redirected, prints every patch of the slice in one call, each under an \`=== PATCH: <path> ===\` header. \`cat\` with each patch path, or a glob of them, also counts. If you read files through a read tool that does not return the file text to the trace (Antigravity's \`Read\`), or your terminal truncates long output, read each patch path listed in <slice> whole (no line range) instead of the bundle: the gate cannot prove such a read of the bundle covered every patch. Write the path in the command itself: the gate rejects a review whose trace leaves one patch unprinted, and it does not count a search (\`rg\`, \`grep\`), a count (\`wc\`), or a loop that reads a shell variable (\`for f in …; do cat "$f"\`).`;
+// What the gate accepts as proof that a reviewer read a patch (trace.ts): the patch's whole text in what a tool returned
+// to the model. A search, a count, or a partial print is not a read, and reviewers skipped large test patches that way,
+// which no rerun changed.
+const OPEN_RULE = `Print every patch of <slice> in full, test files included, and open surrounding source when needed. Its first line names the slice bundle, which holds every patch of the slice, each under an \`=== PATCH: <path> ===\` header: read it whole in one call (the \`read\` tool with no offset or limit, or \`cat <bundle path>\` with its output neither piped nor redirected). If that output is truncated, read each patch path listed in <slice> whole the same way instead. The gate rejects a review whose trace never shows the whole text of one of its patches; a search (\`rg\`, \`grep\`), a count (\`wc\`), a line range, or truncated output does not count.`;
 
 export const REVIEW_TASK = `Review your slice of this pull request diff against its stated intent. ${OPEN_RULE} Report only realistic defects you can point to in those patches: wrong logic, contract violations against the intent, missing error handling at trust boundaries, data loss, missing or incorrect tests for changed behavior. Security has its own reviewer. If the repository's AGENTS.md names a review checklist, apply its rules to your slice. Focus on defects that matter in production; skip style, naming, formatting, and hypothetical future needs. Zero findings is a valid result.
 
@@ -687,8 +688,8 @@ type ReviewCheck = { name: string; problem?: string; summary: string };
 
 export const SEVERITIES = ["critical", "major", "minor", "nit"];
 
-// The shape reviewer-schema.json asks for. Both engines enforce the schema, but the answer is still model output, so
-// the gate checks it here before it records a finding.
+// The shape reviewer-schema.json asks for. The schema rides in the prompt and the answer is model output, so the
+// gate checks it here before it records a finding.
 export function isFinding(value: unknown): value is ReviewFinding {
   return (
     isObject(value) &&
@@ -699,29 +700,27 @@ export function isFinding(value: unknown): value is ReviewFinding {
   );
 }
 
-// Judges one reviewer process from its trace, review-<name>.jsonl, written by peer.ts in its engine's format (see
+// Judges one reviewer process from its trace, review-<name>.jsonl, written by peer.ts or dumped from a T3 Pi child (see
 // trace.ts). A reviewer that answers without opening its files can return zero findings that look exactly like a
-// clean review, so a review counts only when the trace shows a read of every file of its slice (a whole print of the
-// slice bundle's exact path that returned every patch header, the patch, or the source file) and ends with a well-formed result. On success it writes review-<name>.json from that result: the
-// trace is the only source of the findings.
+// clean review, so a review counts only when the run finished, the trace shows every file of its slice seen whole (its
+// patch text returned by any tool call, or the patch or source file read whole), and it ends with a well-formed result.
+// On success it writes review-<name>.json from that result: the trace is the only source of the findings.
 async function judgeReview(roundDir: string, name: string): Promise<ReviewCheck> {
   const letter = name.replace(/^sec-/, "");
   const paths = (await Bun.file(`${roundDir}/slice-${letter}.txt`).text()).split("\n").filter(Boolean);
   const traceFile = Bun.file(`${roundDir}/review-${name}.jsonl`);
   if (!(await traceFile.exists())) return { name, problem: "no trace", summary: `${name}: no trace review-${name}.jsonl` };
-  const { engine, opened, fullReads, printed, output, toolCalls } = readTrace(await traceFile.text());
+  const { opened, printed, output, toolCalls, isError } = readTrace(await traceFile.text());
   const patchFiles = paths.map((path) => roundPatch(roundDir, path));
   const patches = await Promise.all(patchFiles.map((file) => Bun.file(file).text()));
-  // Rounds sliced before bundles existed have none, and their traces never read one.
-  const bundled = openedBundle(fullReads, bundlePath(roundDir, letter), paths);
   const unopened = paths.filter(
     (path, index) =>
-      !bundled &&
       !openedFile(opened, patchFiles[index]) &&
       !openedFile(opened, path) &&
       !printedText(printed, patches[index]),
   );
-  const coverage = `${paths.length - unopened.length}/${paths.length} files opened, ${toolCalls} tool calls, ${engine}`;
+  const coverage = `${paths.length - unopened.length}/${paths.length} files opened, ${toolCalls} tool calls`;
+  if (isError) return { name, problem: "failed run", summary: `${name}: the reviewer run failed or did not finish (${coverage})` };
   if (!isObject(output) || !Array.isArray(output.findings) || !output.findings.every(isFinding))
     return { name, problem: "no schema result", summary: `${name}: no well-formed findings in the trace (${coverage})` };
   if (unopened.length > 0)

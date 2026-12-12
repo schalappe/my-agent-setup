@@ -6,7 +6,7 @@ In this order: the age gate must exist before the first install, and `bun init` 
 
 1. Write `bunfig.toml` (below) in the area.
 2. `bun init -y` (Blank; `--react` for a React app). It writes `index.ts` at the area root: move it to `src/index.ts`, point `module` (and `exports` for a library) in `package.json` at it, and update the README's run command.
-3. Remove the `CLAUDE.md` that `bun init` writes when it detects Claude Code: the `agents-md` skill owns agent docs.
+3. Remove any `CLAUDE.md` that `bun init` writes: the `agents-md` skill owns agent docs.
 4. Pin Bun: `"packageManager": "bun@<version>"` in `package.json`, from `bun --version`. When a newer Bun exists, the plan proposes `bun upgrade` first (global: ask).
 5. Dev tools: `bun add -d @biomejs/biome`. `bun init` lists `typescript` under `peerDependencies`, and `bun add -d typescript` only bumps that range: edit `package.json` to delete the `peerDependencies` entry and add `typescript` to `devDependencies`, then `bun install`. Replace `"@types/bun": "latest"` with `^` and the installed version.
 6. `bunx biome init`, then `bunx biome check --write .` once: the files `bun init` wrote are not Biome-formatted, and `biome ci` would fail on them.

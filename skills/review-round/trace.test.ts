@@ -1,51 +1,84 @@
 import { expect, test } from "bun:test";
-import { openedBundle, openedFile, patchHeader, printedText, readTrace } from "./trace";
+import { openedFile, patchHeader, printedText, readTrace } from "./trace";
 
-const codexRun = (...commands: string[]) => codexRunWithOutput(...commands.map((command) => [command, ""] as [string, string]));
-const codexRunWithOutput = (...commands: [string, string][]) =>
+// A headless `pi -p --mode json` run: each tool call is a start event with its args and an end event with its result,
+// then the final assistant message and `agent_settled`. `output` is what the model saw (result.content); `structured`
+// stands for bash's structuredContent.output, which can hold more.
+type PiCall = { tool: string; args: Record<string, unknown>; output: string; isError?: boolean; exitCode?: number; structured?: string };
+const piRun = (calls: PiCall[], answer = '{"findings": []}', { stopReason = "stop", aborted = false, settled = true } = {}) =>
   [
-    ...commands.map(([command, aggregated_output]) =>
-      JSON.stringify({ type: "item.completed", item: { type: "command_execution", command, exit_code: 0, aggregated_output } }),
-    ),
-    JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: '{"findings": []}' } }),
-    JSON.stringify({ type: "turn.completed" }),
+    JSON.stringify({ type: "session", version: 3, id: "s", cwd: "/wt" }),
+    ...calls.flatMap((call, index) => [
+      JSON.stringify({ type: "tool_execution_start", toolCallId: `c${index}`, toolName: call.tool, args: call.args }),
+      JSON.stringify({
+        type: "tool_execution_end",
+        toolCallId: `c${index}`,
+        toolName: call.tool,
+        isError: call.isError ?? false,
+        result: {
+          content: [{ type: "text", text: call.output }],
+          structuredContent: call.tool === "bash" ? { output: call.structured ?? call.output, exit_code: call.exitCode ?? 0 } : call.output,
+        },
+      }),
+    ]),
+    JSON.stringify({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: answer }], stopReason } }),
+    ...(settled ? [JSON.stringify({ type: "agent_settled", aborted })] : []),
   ].join("\n");
 
-test("a cat over a glob opens every patch it matches, within one folder", () => {
-  const { opened } = readTrace(codexRun("/bin/zsh -lc 'cat /r/round-1/patches/*.patch'"));
-  expect(openedFile(opened, "/r/round-1/patches/AGENTS.md.patch")).toBe(true);
-  expect(openedFile(opened, "/r/round-1/patches/sub/x.patch")).toBe(false);
-  expect(openedFile(opened, "/r/round-1/other/AGENTS.md.patch")).toBe(false);
+const bash = (command: string, output: string, extra: Partial<PiCall> = {}): PiCall => ({ tool: "bash", args: { command }, output, ...extra });
+const read = (args: Record<string, unknown>, output: string, extra: Partial<PiCall> = {}): PiCall => ({ tool: "read", args, output, ...extra });
+
+const patch = "diff --git a/a.py b/a.py\n+x = 1\n";
+const bundle = "/r/round-1/slice-A.patch";
+const bundleText = `${patchHeader("a.py")}\n${patch}\n${patchHeader("b.py")}\ndiff --git a/b.py b/b.py\n+y = 1\n`;
+
+test("a headless Pi run reads its answer, tool calls, whole reads, and what bash returned", () => {
+  const trace = readTrace(piRun([read({ path: "src/a.ts", offset: null, limit: null }, "const a = 1;\n"), bash(`cat ${bundle}`, bundleText)]));
+  expect(trace.isError).toBe(false);
+  expect(trace.output).toEqual({ findings: [] });
+  expect(trace.toolCalls).toBe(2);
+  expect(openedFile(trace.opened, "src/a.ts")).toBe(true);
+  expect(printedText(trace.printed, "const a = 1;")).toBe(true);
+  expect(printedText(trace.printed, patch)).toBe(true);
 });
 
-test("a repo-relative glob opens the repo-relative paths it matches", () => {
-  const { opened } = readTrace(codexRun("/bin/zsh -lc 'cat src/*.ts'"));
-  expect(openedFile(opened, "src/a.ts")).toBe(true);
-  expect(openedFile(opened, "src/b.tsx")).toBe(false);
+test("a patch counts only when its whole text came back, however the command named it", () => {
+  const printed = (call: PiCall) => printedText(readTrace(piRun([call])).printed, patch);
+  expect(printed(bash('for f in p/*.patch; do cat "$f"; done', `x\n${patch}y`))).toBe(true);
+  expect(printed(bash(`head -n 1 ${bundle}`, patchHeader("a.py")))).toBe(false);
+  expect(printed(bash(`true || cat ${bundle}`, ""))).toBe(false);
+  expect(printed(bash(`cat ${bundle} > /dev/null`, ""))).toBe(false);
+  expect(printed(bash(`cat ${bundle}`, bundleText, { exitCode: 1 }))).toBe(false);
+  expect(printed(bash(`cat ${bundle}`, bundleText.slice(0, 30), { structured: bundleText }))).toBe(false);
+  expect(printedText([], "")).toBe(false);
 });
 
-test("a plain path still opens itself, absolute or repo-relative", () => {
-  const { opened } = readTrace(codexRun("/bin/zsh -lc 'cat AGENTS.md; sed -n 1,20p /wt/src/a.ts'"));
-  expect(openedFile(opened, "AGENTS.md")).toBe(true);
-  expect(openedFile(opened, "src/a.ts")).toBe(true);
-  expect(openedFile(opened, "README.md")).toBe(false);
+test("a partial, truncated, oversized-line, or errored Pi read proves nothing", () => {
+  const trace = readTrace(
+    piRun([
+      read({ path: "a.ts", offset: 5 }, "x"),
+      read({ path: "b.ts", limit: 10 }, "x"),
+      read({ path: "c.ts" }, "x\n\n[9 more lines in file. Use offset=3 to continue.]"),
+      read({ path: "d.ts" }, "[Line 1 is 80KB, exceeds 50KB limit. Use bash: sed -n '1p' d.ts | head -c 51200]"),
+      read({ path: "e.ts" }, "x", { isError: true }),
+    ]),
+  );
+  expect(trace.opened).toEqual([]);
+  expect(trace.printed).toEqual([]);
+  expect(trace.toolCalls).toBe(5);
 });
 
-test("a patch printed whole by any command counts, a partial print does not", () => {
-  const patch = "diff --git a/AGENTS.md b/AGENTS.md\n+line\n";
-  const loop = JSON.stringify({
-    type: "item.completed",
-    item: { type: "command_execution", command: "/bin/zsh -lc 'for f in p/*.patch; do cat \"$f\"; done'", exit_code: 0, aggregated_output: `x\n${patch}y` },
-  });
-  const failed = JSON.stringify({
-    type: "item.completed",
-    item: { type: "command_execution", command: "cat q", exit_code: 1, aggregated_output: "diff --git a/README.md" },
-  });
-  const { printed } = readTrace([loop, failed, JSON.stringify({ type: "turn.completed" })].join("\n"));
-  expect(printedText(printed, patch)).toBe(true);
-  expect(printedText(printed, `${patch}+more\n`)).toBe(false);
-  expect(printedText(printed, "diff --git a/README.md")).toBe(false);
-  expect(printedText(printed, "")).toBe(false);
+test("a Pi run that never settles, aborts, or ends on an error is an error, and keeps the error message", () => {
+  expect(readTrace(piRun([], "{}", { settled: false })).isError).toBe(true);
+  expect(readTrace(piRun([], "{}", { aborted: true })).isError).toBe(true);
+  const failed = readTrace(
+    [
+      JSON.stringify({ type: "message_end", message: { role: "assistant", content: [], stopReason: "error", errorMessage: "401 unauthorized" } }),
+      JSON.stringify({ type: "agent_settled", aborted: false }),
+    ].join("\n"),
+  );
+  expect(failed.isError).toBe(true);
+  expect(failed.text).toBe("401 unauthorized");
 });
 
 const t3Command = (position: number, command: string, output = "", status = "completed") => ({
@@ -54,131 +87,9 @@ const t3Command = (position: number, command: string, output = "", status = "com
   status,
   text: `$ ${command}${output ? `\n${output}` : ""}`,
 });
-const t3Answer = (position: number, text = '{"findings": []}') => ({
-  position,
-  type: "assistant_message",
-  status: "completed",
-  text,
-});
-const t3Page = (items: unknown[], status = "completed", providerInstanceId = "codex") => ({
-  thread: { providerInstanceId, status },
-  items,
-});
-
-test("a single pretty-printed T3 activity dump reads its commands, answer, and engine", () => {
-  const dump = JSON.stringify(
-    t3Page([t3Command(1, "/bin/zsh -lc 'cat /r/patches/*.patch; cat AGENTS.md'"), t3Answer(2)], "completed", "claudeAgent"),
-    null,
-    2,
-  );
-  const trace = readTrace(dump);
-  expect(trace.engine).toBe("claude");
-  expect(openedFile(trace.opened, "/r/patches/a.patch")).toBe(true);
-  expect(openedFile(trace.opened, "AGENTS.md")).toBe(true);
-  expect(openedFile(trace.opened, "README.md")).toBe(false);
-  expect(trace.output).toEqual({ findings: [] });
-  expect(trace.toolCalls).toBe(1);
-  expect(trace.isError).toBe(false);
-});
-
-test("a multi-page T3 dump merges items in order, deduplicating repeated positions", () => {
-  const jsonl = [
-    JSON.stringify(t3Page([t3Command(1, "/bin/zsh -lc 'cat a.ts'"), t3Command(2, "/bin/zsh -lc 'cat b.ts'")], "running")),
-    JSON.stringify(t3Page([t3Command(2, "/bin/zsh -lc 'cat b.ts'"), t3Answer(3, "first"), t3Answer(4)])),
-  ].join("\n");
-  const trace = readTrace(jsonl);
-  expect(trace.engine).toBe("codex");
-  expect(trace.opened).toEqual(["a.ts", "b.ts"]);
-  expect(trace.toolCalls).toBe(2);
-  expect(trace.output).toEqual({ findings: [] });
-  expect(trace.isError).toBe(false);
-});
-
-test("a T3 command's output counts as printed text, a failed command's neither opens nor prints", () => {
-  const patch = "diff --git a/AGENTS.md b/AGENTS.md\n+line\n";
-  const trace = readTrace(
-    JSON.stringify(
-      t3Page([
-        t3Command(1, "/bin/zsh -lc 'cat /p/x.patch'", patch),
-        t3Command(2, "/bin/zsh -lc 'cat /p/y.patch'", "diff --git a/y b/y\n", "failed"),
-        t3Answer(3),
-      ]),
-    ),
-  );
-  expect(printedText(trace.printed, patch)).toBe(true);
-  expect(printedText(trace.printed, "diff --git a/y b/y\n")).toBe(false);
-  expect(openedFile(trace.opened, "/p/x.patch")).toBe(true);
-  expect(openedFile(trace.opened, "/p/y.patch")).toBe(false);
-  expect(trace.toolCalls).toBe(2);
-});
-
-test("a T3 thread whose last page is not completed is an error", () => {
-  const jsonl = [JSON.stringify(t3Page([t3Answer(1)])), JSON.stringify(t3Page([], "failed"))].join("\n");
-  expect(readTrace(jsonl).isError).toBe(true);
-});
-
-const bundle = "/r/round-1/slice-A.patch";
-const slicePaths = ["a.py", "b.py"];
-const bundleText = "=== PATCH: a.py ===\ndiff --git a/a.py b/a.py\n+x\n=== PATCH: b.py ===\ndiff --git a/b.py b/b.py\n+y\n";
-
-test("only a whole cat of the bundle's exact absolute path reads the slice bundle", () => {
-  const reads = (command: string) =>
-    openedBundle(readTrace(codexRunWithOutput([`/bin/zsh -lc '${command}'`, bundleText])).fullReads, bundle, slicePaths);
-  expect(reads("cat /r/round-1/slice-A.patch")).toBe(true);
-  expect(reads("cd /elsewhere && cat -n /r/round-1/slice-A.patch")).toBe(true);
-  expect(reads("head -n 1 /r/round-1/slice-A.patch")).toBe(false);
-  expect(reads("sed -n 1p /r/round-1/slice-A.patch")).toBe(false);
-  expect(reads("cat /r/round-1/slice-A.patch | head -n 1")).toBe(false);
-  expect(reads("cat /r/round-1/slice-A.patch > /tmp/copy")).toBe(false);
-  expect(reads("cd /other/round && cat ./slice-A.patch")).toBe(false);
-  expect(reads("cd /r/round-1 && cat slice-A.patch")).toBe(false);
-  expect(reads("cat /r/round-1/slice-*.patch")).toBe(false);
-  expect(reads("cat /r/round-1/slice-sec-A.patch")).toBe(false);
-  expect(reads("cat /r/round-1/slice-B.patch")).toBe(false);
-  expect(reads("cat /r/round-2/slice-A.patch")).toBe(false);
-  expect(reads("rg TODO /r/round-1/slice-A.patch")).toBe(false);
-});
-
-test("a bundle cat counts only when its output holds every patch header of the slice", () => {
-  const reads = (command: string, output: string) =>
-    openedBundle(readTrace(codexRunWithOutput([`/bin/zsh -lc '${command}'`, output])).fullReads, bundle, slicePaths);
-  expect(reads(`cat ${bundle}`, bundleText)).toBe(true);
-  expect(reads(`true || cat ${bundle}`, "")).toBe(false);
-  expect(reads(`cat ${bundle}`, bundleText.slice(0, bundleText.indexOf("=== PATCH: b.py ===")))).toBe(false);
-  const failed = [
-    JSON.stringify({ type: "item.completed", item: { type: "command_execution", command: `cat ${bundle}`, exit_code: 1, aggregated_output: bundleText } }),
-    JSON.stringify({ type: "turn.completed" }),
-  ].join("\n");
-  expect(openedBundle(readTrace(failed).fullReads, bundle, slicePaths)).toBe(false);
-  const t3 = (status: string) =>
-    readTrace(JSON.stringify(t3Page([t3Command(1, `cat ${bundle}`, bundleText, status), t3Answer(2)]))).fullReads;
-  expect(openedBundle(t3("completed"), bundle, slicePaths)).toBe(true);
-  expect(openedBundle(t3("failed"), bundle, slicePaths)).toBe(false);
-});
-
-test("a claude Read prints the bundle whole only without offset or limit and with a full, successful result", () => {
-  const numbered = bundleText.split("\n").map((line, index) => `${String(index + 1).padStart(6)}\t${line}`).join("\n");
-  const trace = (input: Record<string, unknown>, result?: Record<string, unknown>) =>
-    readTrace(
-      [
-        JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Read", input }] } }),
-        ...(result ? [JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1", ...result }] } })] : []),
-        JSON.stringify({ type: "result", result: "", structured_output: { findings: [] } }),
-      ].join("\n"),
-    );
-  const read = (input: Record<string, unknown>, result?: Record<string, unknown>) =>
-    openedBundle(trace(input, result).fullReads, bundle, slicePaths);
-  expect(read({ file_path: bundle }, { content: numbered })).toBe(true);
-  expect(read({ file_path: bundle }, { content: [{ type: "text", text: numbered }] })).toBe(true);
-  expect(read({ file_path: bundle, limit: 1 }, { content: numbered })).toBe(false);
-  expect(read({ file_path: bundle, offset: 5 }, { content: numbered })).toBe(false);
-  expect(read({ file_path: bundle }, { content: numbered, is_error: true })).toBe(false);
-  expect(read({ file_path: bundle }, { content: "File does not exist.", is_error: true })).toBe(false);
-  expect(read({ file_path: bundle }, { content: numbered.slice(0, numbered.indexOf("=== PATCH: b.py ===")) })).toBe(false);
-  expect(read({ file_path: bundle })).toBe(false);
-});
-
-const piRead = (position: number, input: Record<string, unknown>, output: string, status = "completed", isError?: boolean) => ({
+const t3Answer = (position: number, text = '{"findings": []}') => ({ position, type: "assistant_message", status: "completed", text });
+const t3Page = (items: unknown[], status = "completed", providerInstanceId = "pi") => ({ thread: { providerInstanceId, status }, items });
+const t3Read = (position: number, input: Record<string, unknown>, output: string, status = "completed", isError?: boolean) => ({
   position,
   type: "dynamic_tool",
   title: "read",
@@ -186,56 +97,55 @@ const piRead = (position: number, input: Record<string, unknown>, output: string
   text: JSON.stringify({ toolName: "read", input, output, ...(isError === undefined ? {} : { isError }) }),
 });
 
-test("a Pi read tool's whole-file read opens the file and counts as a full read of the bundle", () => {
-  const bundle = "/r/round-1/slice-A.patch";
-  const bundleText = `${patchHeader("a.ts")}\ndiff a\n${patchHeader("b.ts")}\ndiff b\n`;
+test("a single pretty-printed T3 activity dump reads its command output and answer", () => {
+  const trace = readTrace(JSON.stringify(t3Page([t3Command(1, `cat ${bundle}`, bundleText), t3Answer(2)]), null, 2));
+  expect(printedText(trace.printed, patch)).toBe(true);
+  expect(trace.output).toEqual({ findings: [] });
+  expect(trace.toolCalls).toBe(1);
+  expect(trace.isError).toBe(false);
+});
+
+test("a multi-page T3 dump merges items in order, deduplicating repeated positions", () => {
+  const jsonl = [
+    JSON.stringify(t3Page([t3Command(1, "cat a.ts", "A"), t3Command(2, "cat b.ts", "B")], "running")),
+    JSON.stringify(t3Page([t3Command(2, "cat b.ts", "B"), t3Answer(3, "first"), t3Answer(4)])),
+  ].join("\n");
+  const trace = readTrace(jsonl);
+  expect(trace.printed).toEqual(["A", "B"]);
+  expect(trace.toolCalls).toBe(2);
+  expect(trace.output).toEqual({ findings: [] });
+  expect(trace.isError).toBe(false);
+});
+
+test("a failed T3 command prints nothing, and its command line never counts as output", () => {
   const trace = readTrace(
-    JSON.stringify(
-      t3Page(
-        [piRead(1, { path: bundle, offset: 1, limit: null }, bundleText), piRead(2, { path: "/w/c.ts" }, "c\n"), t3Answer(3)],
-        "completed",
-        "pi",
-      ),
-    ),
+    JSON.stringify(t3Page([t3Command(1, `cat ${bundle}`, bundleText, "failed"), t3Command(2, `echo '${patch.trim()}' >/dev/null`), t3Answer(3)])),
   );
-  expect(trace.opened).toEqual([bundle, "/w/c.ts"]);
-  expect(openedBundle(trace.fullReads, bundle, ["a.ts", "b.ts"])).toBe(true);
-  expect(printedText(trace.printed, bundleText)).toBe(true);
+  expect(printedText(trace.printed, patch)).toBe(false);
   expect(trace.toolCalls).toBe(2);
 });
 
-const agyRead = (position: number, input: Record<string, unknown>, status = "completed") => ({
-  position,
-  type: "dynamic_tool",
-  title: `Read ${input.path}`,
-  status,
-  text: JSON.stringify({ toolName: "Read", input }),
+test("a T3 thread whose last page is not completed, or that ran on another provider, is an error", () => {
+  expect(readTrace([JSON.stringify(t3Page([t3Answer(1)])), JSON.stringify(t3Page([], "failed"))].join("\n")).isError).toBe(true);
+  expect(readTrace(JSON.stringify(t3Page([t3Answer(1)], "completed", "codex"))).isError).toBe(true);
 });
 
-test("an Antigravity whole-file Read opens the file but proves no full read or printed text", () => {
-  const bundle = "/r/round-1/slice-A.patch";
-  const items = [
-    agyRead(1, { Path: "/w/a.ts", path: "/w/a.ts" }),
-    agyRead(2, { Path: bundle, path: bundle }),
-    agyRead(3, { Path: "/w/b.ts", path: "/w/b.ts", StartLine: 1, EndLine: 80 }),
-    agyRead(4, { Path: "/w/c.ts", path: "/w/c.ts" }, "failed"),
-    { position: 5, type: "dynamic_tool", title: "Read", status: "completed", text: '{"toolName":"Read","input":{"Pa' },
-    t3Answer(6),
-  ];
-  const trace = readTrace(JSON.stringify(t3Page(items, "completed", "antigravity")));
-  expect(trace.opened).toEqual(["/w/a.ts", bundle]);
-  expect(trace.fullReads).toEqual([]);
-  expect(trace.printed).toEqual([]);
-  expect(openedBundle(trace.fullReads, bundle, ["a.ts"])).toBe(false);
+test("a T3 Pi read tool's whole-file read opens the file and prints its text", () => {
+  const trace = readTrace(
+    JSON.stringify(t3Page([t3Read(1, { path: bundle, offset: 1, limit: null }, bundleText), t3Read(2, { path: "/w/c.ts" }, "c\n"), t3Answer(3)])),
+  );
+  expect(trace.opened).toEqual([bundle, "/w/c.ts"]);
+  expect(printedText(trace.printed, patch)).toBe(true);
+  expect(trace.toolCalls).toBe(2);
 });
 
-test("a partial, truncated, failed, or errored Pi read proves nothing, nor does codemode", () => {
+test("a partial, truncated, failed, or errored T3 Pi read proves nothing, nor does codemode", () => {
   const items = [
-    piRead(1, { path: "/w/a.ts", offset: 40 }, "x\n"),
-    piRead(2, { path: "/w/b.ts", limit: 10 }, "x\n"),
-    piRead(3, { path: "/w/c.ts" }, "x\n\n[120 more lines in file. Use offset=11 to continue.]"),
-    piRead(4, { path: "/w/d.ts" }, "x\n", "failed"),
-    piRead(5, { path: "/w/e.ts" }, "ENOENT", "completed", true),
+    t3Read(1, { path: "/w/a.ts", offset: 40 }, "x\n"),
+    t3Read(2, { path: "/w/b.ts", limit: 10 }, "x\n"),
+    t3Read(3, { path: "/w/c.ts" }, "x\n\n[120 more lines in file. Use offset=11 to continue.]"),
+    t3Read(4, { path: "/w/d.ts" }, "x\n", "failed"),
+    t3Read(5, { path: "/w/e.ts" }, "ENOENT", "completed", true),
     {
       position: 6,
       type: "dynamic_tool",
@@ -246,8 +156,15 @@ test("a partial, truncated, failed, or errored Pi read proves nothing, nor does 
     { position: 7, type: "dynamic_tool", title: "read", status: "completed", text: '{"toolName":"read","input":{"pa' },
     t3Answer(8),
   ];
-  const trace = readTrace(JSON.stringify(t3Page(items, "completed", "pi")));
+  const trace = readTrace(JSON.stringify(t3Page(items)));
   expect(trace.opened).toEqual([]);
-  expect(trace.fullReads).toEqual([]);
+  expect(trace.printed).toEqual([]);
   expect(trace.toolCalls).toBe(7);
+});
+
+test("openedFile matches an absolute path or a repo-relative one read from the worktree", () => {
+  expect(openedFile(["/wt/src/a.ts"], "src/a.ts")).toBe(true);
+  expect(openedFile(["/wt/src/a.ts"], "/wt/src/a.ts")).toBe(true);
+  expect(openedFile(["/wt/src/a.ts"], "a.tsx")).toBe(false);
+  expect(openedFile(["/wt/xsrc/a.ts"], "src/a.ts")).toBe(false);
 });

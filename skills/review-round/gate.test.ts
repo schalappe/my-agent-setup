@@ -337,11 +337,18 @@ function gateRepo() {
     }
     for (const name of mustGate("slice", String(n)).split("\n").filter(Boolean)) {
       const paths = readFileSync(`${roundDir}/slice-${name.replace(/^sec-/, "")}.txt`, "utf8").split("\n").filter(Boolean);
-      const reads = paths.map((path) => ({ type: "tool_use", name: "Read", input: { file_path: `${roundDir}/patches/${path.replaceAll("/", "__")}.patch` } }));
+      const reads = paths.map((path) => `${roundDir}/patches/${path.replaceAll("/", "__")}.patch`);
       const findings = name.startsWith("sec-")
         ? []
         : reviews.map(({ severity, title }) => ({ severity, file: "a.py", line: 1, title, why: `${title} breaks`, fix: "fix it", trigger: "any input", pre_existing: false }));
-      const trace = [{ type: "assistant", message: { content: reads } }, { type: "result", result: "", structured_output: { findings } }];
+      const trace = [
+        ...reads.flatMap((file, i) => [
+          { type: "tool_execution_start", toolCallId: `r${i}`, toolName: "read", args: { path: file } },
+          { type: "tool_execution_end", toolCallId: `r${i}`, toolName: "read", isError: false, result: { content: [{ type: "text", text: readFileSync(file, "utf8") }] } },
+        ]),
+        { type: "message_end", message: { role: "assistant", content: [{ type: "text", text: JSON.stringify({ findings }) }], stopReason: "stop" } },
+        { type: "agent_settled", aborted: false },
+      ];
       writeFileSync(`${roundDir}/review-${name}.jsonl`, trace.map((event) => JSON.stringify(event)).join("\n"));
     }
     mustGate("reviewed", String(n));
@@ -583,19 +590,28 @@ test("slice puts a non-empty decisions.md into every prompt as recorded decision
   }
 }, 60_000);
 
-// A codex trace that runs each command (exit 0) and answers with no finding. A command is a string, whose output is cut
-// as a long output is, or a [command, output] pair.
-const codexReview = (...commands: (string | [string, string])[]) =>
+// A headless Pi trace that runs each bash command (exit 0) and answers with no finding. A command is a string, whose
+// output is cut as a long output is, or a [command, output] pair.
+const piReview = (...commands: (string | [string, string])[]) =>
   [
-    ...commands.map((entry) => {
+    ...commands.flatMap((entry, i) => {
       const [command, output] = typeof entry === "string" ? [entry, "…"] : entry;
-      return JSON.stringify({ type: "item.completed", item: { type: "command_execution", command: `/bin/zsh -lc '${command}'`, exit_code: 0, aggregated_output: output } });
+      return [
+        JSON.stringify({ type: "tool_execution_start", toolCallId: `c${i}`, toolName: "bash", args: { command } }),
+        JSON.stringify({
+          type: "tool_execution_end",
+          toolCallId: `c${i}`,
+          toolName: "bash",
+          isError: false,
+          result: { content: [{ type: "text", text: output }], structuredContent: { output, exit_code: 0 } },
+        }),
+      ];
     }),
-    JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: '{"findings": []}' } }),
-    JSON.stringify({ type: "turn.completed" }),
+    JSON.stringify({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: '{"findings": []}' }], stopReason: "stop" } }),
+    JSON.stringify({ type: "agent_settled", aborted: false }),
   ].join("\n");
 
-test("one whole cat of slice-A.patch's exact path reads every file of the slice; a partial or relative read does not", () => {
+test("one whole cat of slice-A.patch shows every file of the slice; a partial, empty, or truncated print does not", () => {
   const { root, repo, dir, git, gate, mustGate, verified } = gateRepo();
   try {
     writeFileSync(`${repo}/a.py`, "x = 1\n");
@@ -611,8 +627,8 @@ test("one whole cat of slice-A.patch's exact path reads every file of the slice;
     expect(readFileSync(`${roundDir}/review-A.prompt`, "utf8")).toContain(`<slice>\nbundle: ${roundDir}/slice-A.patch`);
 
     const catBundle: [string, string] = [`cat ${roundDir}/slice-A.patch`, bundle];
-    writeFileSync(`${roundDir}/review-A.jsonl`, codexReview(catBundle));
-    writeFileSync(`${roundDir}/review-sec-A.jsonl`, codexReview(`cat ${roundDir}/patches/a.py.patch`));
+    writeFileSync(`${roundDir}/review-A.jsonl`, piReview(catBundle));
+    writeFileSync(`${roundDir}/review-sec-A.jsonl`, piReview([`cat ${roundDir}/patches/a.py.patch`, readFileSync(`${roundDir}/patches/a.py.patch`, "utf8")]));
     const partial = gate("reviewed", "1");
     expect(partial.exit).toBe(1);
     expect(partial.out).toContain("A: 0 finding(s), 2/2 files opened");
@@ -629,27 +645,27 @@ test("one whole cat of slice-A.patch's exact path reads every file of the slice;
       [`true || cat ${roundDir}/slice-A.patch`, ""],
       [`cat ${roundDir}/slice-A.patch`, truncated],
     ] as [string, string][]) {
-      writeFileSync(`${roundDir}/review-sec-A.jsonl`, codexReview(command));
+      writeFileSync(`${roundDir}/review-sec-A.jsonl`, piReview(command));
       expect(gate("reviewed", "1")).toMatchObject({ exit: 1 });
     }
-    writeFileSync(`${roundDir}/review-sec-A.jsonl`, codexReview(catBundle));
+    writeFileSync(`${roundDir}/review-sec-A.jsonl`, piReview(catBundle));
     expect(gate("reviewed", "1")).toMatchObject({ exit: 0 });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 }, 60_000);
 
-// A T3 activity dump of an Antigravity reviewer: one whole-file Read per path (no text returned), then a clean answer.
-const antigravityReview = (...paths: string[]) =>
+// A T3 activity dump of a Pi reviewer: one `read` call per [path, output], then a clean answer.
+const t3PiReview = (...reads: [string, string][]) =>
   JSON.stringify({
-    thread: { providerInstanceId: "antigravity", status: "completed" },
+    thread: { providerInstanceId: "pi", status: "completed" },
     items: [
-      ...paths.map((path, i) => ({ position: i + 1, type: "dynamic_tool", status: "completed", text: JSON.stringify({ toolName: "Read", input: { Path: path, path } }) })),
-      { position: paths.length + 1, type: "assistant_message", status: "completed", text: '{"findings": []}' },
+      ...reads.map(([path, output], i) => ({ position: i + 1, type: "dynamic_tool", status: "completed", text: JSON.stringify({ toolName: "read", input: { path }, output }) })),
+      { position: reads.length + 1, type: "assistant_message", status: "completed", text: '{"findings": []}' },
     ],
   });
 
-test("an Antigravity reviewer is reviewed by reading each patch whole, never by a Read of the bundle", () => {
+test("a T3 Pi reviewer is reviewed by a whole read of each patch, never by a truncated read of the bundle", () => {
   const { root, repo, dir, git, gate, mustGate, verified } = gateRepo();
   try {
     writeFileSync(`${repo}/a.py`, "x = 1\n");
@@ -660,9 +676,11 @@ test("an Antigravity reviewer is reviewed by reading each patch whole, never by 
     mustGate("slice", "1");
     const roundDir = `${dir}/round-1`;
     expect(readFileSync(`${roundDir}/review-A.prompt`, "utf8")).toContain("read each patch path listed in <slice> whole");
+    const bundle = readFileSync(`${roundDir}/slice-A.patch`, "utf8");
+    const patch = (name: string): [string, string] => [`${roundDir}/patches/${name}.patch`, readFileSync(`${roundDir}/patches/${name}.patch`, "utf8")];
 
-    writeFileSync(`${roundDir}/review-A.jsonl`, antigravityReview(`${roundDir}/slice-A.patch`));
-    writeFileSync(`${roundDir}/review-sec-A.jsonl`, antigravityReview(`${roundDir}/patches/a.py.patch`, `${roundDir}/patches/b.py.patch`));
+    writeFileSync(`${roundDir}/review-A.jsonl`, t3PiReview([`${roundDir}/slice-A.patch`, `${bundle}\n[9 more lines in file. Use offset=3 to continue.]`]));
+    writeFileSync(`${roundDir}/review-sec-A.jsonl`, t3PiReview(patch("a.py"), patch("b.py")));
     const out = gate("reviewed", "1");
     expect(out.exit).toBe(1);
     expect(out.out).toContain("A: not reviewed, 0/2 files opened");

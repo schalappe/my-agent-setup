@@ -9,7 +9,7 @@ argument-hint: "[#PR] [max rounds, default 4] [send|stop|full]"
 Verify → review → fix rounds on a PR (e.g. `/review-round #42 5`). The skill runs the loop itself—never wrap it in `/loop`.
 
 - **Args**: `#PR` (or URL; defaults to current branch's PR), bare `M` = max rounds (default `4`; a PR always takes `#`), `End` = `full` (merge with recommended defaults and auto-file untracked pre-existing and unfixed follow-up issues; does not change fast/full verification mode), `send` (merge when ready and no open decisions), `stop` (ready + green checks), or default `ask`. Only the user's invocation sets `End`.
-- **Roles & harness**: fixed across Claude Code, Codex, and T3 Code—see [harness.md](harness.md#model-roles). no model runs above `medium`. Opus 5.5 writes all fixes (`medium`); GPT-6.3 Astra handles every review slice and verification (`medium`) and same-defect judgments (`low`); `gate.ts` computes every verdict. Stop at preflight if Opus subagents cannot run ([harness.md](harness.md#harness-operations)).
+- **Roles & harness**: fixed, every model through Pi under T3 Code or on its own—see [harness.md](harness.md#model-roles). no model runs above `medium`. Opus 5.5 writes all fixes (`medium`); GPT-6.3 Astra handles every review slice and verification (`medium`) and same-defect judgments (`low`); `gate.ts` computes every verdict. Stop at preflight if Opus subagents cannot run ([harness.md](harness.md#harness-operations)).
 - **Fixer contract**: every fixer brief (red, findings) requires running the repo's fast static and mechanical checks on touched modules (per `AGENTS.md`, e.g. `gates.sh --dry-run` and `check -x test -x postgresTest -PstaticCheckModules=...`), running long checks in the foreground to completion (with exit codes), returning compiling code that passes static checks, and replying `{"fixed":[titles],"rejected":[{"file","line","title","reason"}],"learned":[lessons]}` (save red/findings replies to `$p/fix.json`). A **lesson** is one line a later agent on this repo needs and cannot find by looking (a gotcha, an environment trap, a rule the code does not state); `learned` is `[]` when there is none.
 - **State**: shared across worktrees in `dir=$(git rev-parse --path-format=absolute --git-common-dir)/review/<branch>`. Re-resolve context every round; never carry findings in memory.
 - **Gate** (`gate=~/.agents/skills/review-round/gate.ts`, header documents every command): prints `converged` (latest round on current tree is green with 0 critical/major) or `stalled` (same-defect repeat, 2-round file hotspot, post-resume non-decreasing majors, or runaway diff bloat, written to `$dir/stall.json`). Never edit state files (`verify-N.json`, `round-N.json`, `status`) yourself—only the verifier writes `verify-N.json` and `gate.ts` writes the rest.
@@ -24,7 +24,7 @@ Verify → review → fix rounds on a PR (e.g. `/review-round #42 5`). The skill
   - Otherwise create `wt` at the repo `AGENTS.md` worktree path (else `<main-checkout>.worktrees/<branch>`): `git fetch origin "$branch"`, then `git worktree add "$wt" "$branch" && git -C "$wt" merge --ff-only origin/"$branch"` (or `--track -b "$branch" origin/"$branch"` if no local branch). Stop if fast-forward fails.
   - Record origin: `mkdir -p "$dir"`, write `created` to `$dir/worktree-created` if created here, else `[ -f "$dir/worktree-created" ] || echo existing > "$dir/worktree-created"`.
   - Run the repo's frozen install (for git hooks) and fresh-checkout bootstrap (codegen, local env files per `AGENTS.md`) in `wt`.
-- **End & tools**: `echo <ask|stop|send|full> > "$dir/end"`. Check `command -v bun`, `bun ~/.agents/skills/review-round/peer.ts --check` (GPT-6.3 Astra reviewer and verifier), `orchestrator_capabilities` under T3 (GPT-6.3 Astra route and Opus route). Under T3 Code, call `link_pull_request`.
+- **End & tools**: `echo <ask|stop|send|full> > "$dir/end"`. Check `command -v bun`, `bun ~/.agents/skills/review-round/peer.ts --check` (GPT-6.3 Astra reviewer and verifier through Pi), `orchestrator_capabilities` under T3 (the `pi` provider offers the Astra and Opus routes). Under T3 Code, call `link_pull_request`.
 
 From here on, start every shell call with `cd "$wt" &&` and set `peer`, `gate`, `dir`, `N`, `p`. Pass absolute paths under `wt` to all file tools and subagents.
 
@@ -68,7 +68,7 @@ Two modes keep review iterations fast while requiring full proof before converge
    - **UI**: real browser via Playwright ([verifier.md](verifier.md)). Any hand-written UI file change requires ≥ 1 passing `surface: "browser"` scenario (`gate.ts brief` prints this requirement).
    - **CLI/library**: real command or throwaway script on the changed path.
    - Use the repo's `verify-<app>` skill recipes when present and name its path in the brief.
-   - Keep adversarial/abuse probes (DoS/oversized/bypass scripts) and malformed-shape fuzzing payloads (`{}`, `[]` already covered by committed unit/PostgreSQL tests) in committed automated tests (`gate.ts exec`), never in live-exercise scripts ([cyber_policy](harness.md#codex-cyber_policy-refusal)).
+   - Keep adversarial/abuse probes (DoS/oversized/bypass scripts) and malformed-shape fuzzing payloads (`{}`, `[]` already covered by committed unit/PostgreSQL tests) in committed automated tests (`gate.ts exec`), never in live-exercise scripts ([cyber_policy](harness.md#openai-cyber_policy-refusal)).
    - Skip the exercise only for non-executable diffs (docs, comments, tests only) and state why.
 3. **Isolation**: use the parallel-session ports/DB/containers documented in `AGENTS.md` (or default ports if none; port in use → `blocked: port <port> in use`, never touch another session's server).
 4. **Stack** (repos with `verify-<app>` Doctor/Launch/Cleanup): run Doctor from `wt` before dispatching:
@@ -99,16 +99,16 @@ Before any same-round rerun, archive with `bun $gate attempt $N` and regenerate 
 ### Verifier
 
 Run the GPT-6.3 Astra peer ([harness.md](harness.md#model-roles)) with `$p/verify.brief`:
-- **Under T3 Code**: `delegate_task` (`codex`, `gpt-6.3-astra`, `reasoningEffort: "medium"`, `mode: "async"`, follow `next`), explicitly stating it is authorized by the user via `/implement` or `/review-round` to verify our own app on a local disposable stack. Instruct it to read `~/.agents/skills/review-round/verifier.md` and `$p/verify.brief` (absolute paths), work only in `$wt`, run checks via `bun $gate exec $N -- '<command>'`, write `verify-$N.json`, and not open `review-round/SKILL.md` or unlisted skills.
+- **Under T3 Code**: `delegate_task` on the [Astra route](harness.md#model-roles) (`thinking: "medium"`, `mode: "async"`, follow `next`), explicitly stating it is authorized by the user via `/implement` or `/review-round` to verify our own app on a local disposable stack. Instruct it to read `~/.agents/skills/review-round/verifier.md` and `$p/verify.brief` (absolute paths), work only in `$wt`, run checks via `bun $gate exec $N -- '<command>'`, write `verify-$N.json`, and not open `review-round/SKILL.md` or unlisted skills.
 - **Outside T3 Code**:
   ```bash
   cd "$wt"
   cat ~/.agents/skills/review-round/verifier.md "$p/verify.brief" \
-    | bun $peer --model gpt-6.3-astra --effort medium --access full --trace "$p/verify.jsonl" 2> "$p/verify.log" > "$p/verify.out.json"
+    | bun $peer --model openai-codex/gpt-6.3-astra --effort medium --access full --trace "$p/verify.jsonl" 2> "$p/verify.log" > "$p/verify.out.json"
   jq -r .result "$p/verify.out.json"
   ```
 
-On OpenAI `cyber_policy` abort, follow [harness.md](harness.md#codex-cyber_policy-refusal). On any other missing report/`verify-N.json`, rerun once, then stop and show the failure.
+On OpenAI `cyber_policy` abort, follow [harness.md](harness.md#openai-cyber_policy-refusal). On any other missing report/`verify-N.json`, rerun once, then stop and show the failure.
 
 ## 2. Review
 
@@ -116,10 +116,10 @@ Confirm `bun $gate tree` equals `verify-N.json`'s `tree` (else redo step 1).
 
 Run `slices=$(bun $gate slice $N)`. On the first reviewed round, it writes full-diff correctness (`review-S.prompt`) and, for non-test/non-doc slices, security (`review-sec-S.prompt`) prompts with `slice-S.patch` bundles. On re-reviews (`R ≥ 2`), it scopes patches to the **incremental diff since the previous reviewed round** (plus unchanged files with rejected findings) using a bounded re-review prompt, and runs `sec-S` only on slices with an earlier security critical/major finding or a newly added non-test file. A non-empty `REVIEW.md` at the repo root (the repo's own review rules) is injected into every prompt as `<review_guide>`, read from the merge-base so a PR cannot weaken its own review rules (a symlinked `REVIEW.md` is ignored). Empty output → nothing changed, go to step 4.
 
-Write each slice's model and effort per [harness.md](harness.md#model-roles) to `$p/route`, one `<slice> gpt-6.3-astra medium` line per name in `$slices`.
+Write each slice's model and effort per [harness.md](harness.md#model-roles) to `$p/route`, one `<slice> openai-codex/gpt-6.3-astra medium` line per name in `$slices`.
 
 Run up to 8 reviewer peers in parallel (fresh context, read-only), then `bun $gate reviewed $N`:
-- **Under T3 Code**: `delegate_task` per slice `S` (the GPT-6.3 Astra route from `orchestrator_capabilities` with `reasoningEffort: "<slice-effort>"`, `mode: "async"`), instructing it to read `$p/review-$S.prompt` in `$wt` (read-only), print `$p/slice-<letter>.patch` with one `cat`, reply ONLY with JSON matching `~/.agents/skills/review-round/reviewer-schema.json`, and open no other skills. When done, paginate `t3_thread_read(threadId, view: "activity", afterPosition: -1, limit: 100, maxCharsPerItem: 20000)` to `$p/review-$S.jsonl` (one page per line), then run `bun $gate reviewed $N`. If activity pages are too large or truncated, run the slices with `peer.ts --model gpt-6.3-astra --effort <slice-effort> --trace "$p/review-$S.jsonl"` below instead (writes directly to disk with zero tokens in conductor context); never read T3's internal SQLite database.
+- **Under T3 Code**: `delegate_task` per slice `S` (the Astra route with `thinking: "<slice-effort>"`, `mode: "async"`), instructing it to read `$p/review-$S.prompt` in `$wt` (read-only), print `$p/slice-<letter>.patch` with one `cat`, reply ONLY with JSON matching `~/.agents/skills/review-round/reviewer-schema.json`, and open no other skills. When done, paginate `t3_thread_read(threadId, view: "activity", afterPosition: -1, limit: 100, maxCharsPerItem: 20000)` to `$p/review-$S.jsonl` (one page per line), then run `bun $gate reviewed $N`. If activity pages are too large or truncated, run the slices with `peer.ts --model openai-codex/gpt-6.3-astra --effort <slice-effort> --trace "$p/review-$S.jsonl"` below instead (writes directly to disk with zero tokens in conductor context); never read T3's internal SQLite database.
 - **Outside T3 Code**:
   ```bash
   cd "$wt"
@@ -180,4 +180,4 @@ Then print `$dir/pre-existing.md` (if present): keep `tracked: #<N>` links as-is
 
 `bun ~/.agents/skills/review-round/noise.ts <repo>...` reports per-loop rounds, majors, rejection rates/reasons, pre-existing counts, and verify minutes. High rejection share → tune `REVIEW_TASK` in `gate.ts`. Repeated rejection reasons or an overgrown `REVIEW.md` feed `/retro`, which updates and prunes `REVIEW.md` and `AGENTS.md`.
 
-Before and after a prompt change, `bun ~/.agents/skills/review-round/eval.ts [case-id...]` runs the real reviewer prompts live (GPT-6.3 Astra `medium` by default; `--model`/`--effort` to compare another Codex reviewer) against the known-answer cases in `evals/` (defects that must be caught, clean diffs that must stay clean) and prints `must_catch` recall and `must_stay_clean` clean rate. Exit 1 = a regression. `eval.ts --dry-run` only validates the cases and builds their prompts; it calls no model and measures nothing.
+Before and after a prompt change, `bun ~/.agents/skills/review-round/eval.ts [case-id...]` runs the real reviewer prompts live (GPT-6.3 Astra `medium` by default; `--model`/`--effort` to compare another Pi model) against the known-answer cases in `evals/` (defects that must be caught, clean diffs that must stay clean) and prints `must_catch` recall and `must_stay_clean` clean rate. Exit 1 = a regression. `eval.ts --dry-run` only validates the cases and builds their prompts; it calls no model and measures nothing.

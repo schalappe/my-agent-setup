@@ -57,7 +57,7 @@ Create the journal with a heading `# Session NNNN, YYYY-MM-DD` and a line `Statu
 
 ### 2. Ask
 
-One question per turn, built by [QUESTION-RULES.md](QUESTION-RULES.md). Use the host's structured question tool only if it takes four options and marks none as preferred (in Claude Code, `AskUserQuestion`, with no option labelled recommended). Otherwise print the options as A, B, C, and D and wait for the answer. The learner may always answer in free text, including "I don't know".
+One question per turn, built by [QUESTION-RULES.md](QUESTION-RULES.md). Use the host's structured question tool only if it takes four options and marks none as preferred. Otherwise print the options as A, B, C, and D and wait for the answer. The learner may always answer in free text, including "I don't know".
 
 ### 3. Grade, teach, record
 

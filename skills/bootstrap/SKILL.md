@@ -33,7 +33,7 @@ Read what exists; assume nothing.
 
 ## 2. Ask
 
-One `AskUserQuestion` call, only for what exploration left open, recommended answer first:
+One question round (the host's ask tool when it has one), only for what exploration left open, recommended answer first:
 
 - **Languages and kind** per area: Python, TypeScript, Rust; app, library, or CLI.
 - **Visibility** (new repo only): private or public. Public unlocks GitHub's free secret scanning, push protection, CodeQL, and rulesets.

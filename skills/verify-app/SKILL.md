@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Verify app
 
-Write a project-local skill `verify-<app>` that the next agent reads cold, mid-task, to prove behavior in the real app. Put it in the repo's project skills dir (`.agents/skills/` or `.claude/skills/`; if both exist, the one already holding skills). A `verify-*` skill already there → **refresh mode**.
+Write a project-local skill `verify-<app>` that the next agent reads cold, mid-task, to prove behavior in the real app. Put it in the repo's project skills dir, `.agents/skills/`, where Pi loads it. A `verify-*` skill already there → **refresh mode**.
 
 ## 1. Interview the repo
 
