@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
-// Runs one headless peer agent through Pi (`pi -p --mode json`), with Pi's own API login. The roles are fixed: Claude Opus 5.5 writes all code and fixes; GPT-6.3 Astra handles every
-// review, plan critique, cold read, and verification (medium), and judges same-defect pairs (low). No peer runs above
+// Runs one headless peer agent through Pi (`pi -p --mode json`), with Pi's own API login. The roles are fixed: Claude Opus 5.5 writes all code and fixes; GPT-6.3 Astra reviews code,
+// plans and tickets. GPT-6.2 Sol verifies and judges same-defect pairs. No peer runs above
 // medium: the Effort type is the cap. The peer never depends on which harness or session runs the skill.
 //
 //   bun peer.ts --check [--model MODEL]
@@ -27,7 +27,7 @@ export type PeerOptions = { model?: string; effort?: Effort };
 
 export const EFFORTS: readonly Effort[] = ["low", "medium"];
 export const REVIEW_PEER = { model: "openai-codex/gpt-6.3-astra", effort: "medium" as Effort };
-export const SAME_DEFECT_PEER = { model: "openai-codex/gpt-6.3-astra", effort: "low" as Effort };
+export const SAME_DEFECT_PEER = { model: "openai-codex/gpt-6.2-sol", effort: "medium" as Effort };
 
 const TOOLS: Record<Access, string> = {
   read: "read,grep,find,ls",

@@ -103,7 +103,7 @@
 //   failed, or the fixer rejected it and the reviewer reported it again). Only a pair in the same file can repeat (a
 //   failed fix, or a rejected finding re-raised there). The same pattern found in another file is a new instance:
 //   the loop goes on and the round cap bounds it. "Same defect" is judged by the peer,
-//   GPT-6.3 Astra (low) through peer.ts: fixes shift lines and the reviewer rewords titles, so file/line/title matching
+//   GPT-6.2 Sol (medium) through peer.ts: fixes shift lines and the reviewer rewords titles, so file/line/title matching
 //   misses repeats. Each pair is judged once and kept in same-defect.json (its run's trace in same-defect.jsonl), so
 //   the verdict is a deterministic function of the round files and those kept judgments. The repeats behind a stall
 //   are written to stall.json and printed with the judge's reason.
@@ -1538,7 +1538,7 @@ async function resume(): Promise<{ resumed: boolean; message: string }> {
 // there). The same pattern in another file is a new instance, so it never stalls the loop: an earlier fix that worked
 // where it applied is progress, and the round cap bounds the rest. Pairing a rejected finding with every file once
 // built ~36,000 pairs on a 1,857-file PR, past the judge's input limit.
-// GPT-6.3 Astra (low) judges the candidate pairs it has not judged before, in peer runs of at most JUDGE_BATCH_CHARS
+// GPT-6.2 Sol (medium) judges the candidate pairs it has not judged before, in peer runs of at most JUDGE_BATCH_CHARS
 // of pairs each; every judgment is kept in same-defect.json, keyed by the pair's text, so the verdict over the same
 // round files is always the same.
 export async function repeatsEarlier(dir: string, latest: Finding[], earlier: Earlier[]): Promise<Repeat[]> {

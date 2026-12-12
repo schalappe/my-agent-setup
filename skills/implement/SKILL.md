@@ -15,7 +15,7 @@ Main owns scope, decisions, and acceptance: read the tickets, spec, touched proj
 
 Subagents report open product/business questions instead of guessing. Main answers from tickets, docs, or conversation, asks the user when it is their call (with an `End`, see [Decisions with an End](#decisions-with-an-end)), and resumes the subagent with the answer. At the end, Main **harmonises** what was built against what was asked and decided, closing every gap until they match.
 
-Model roles and harness mapping are fixed: see [harness.md](../review-round/harness.md#model-roles) (Opus 5.5 writes/merges/fixes; GPT-6.3 Astra runs every review, `branch-review`, plan critique, cold read, and verification; Sonnet 5.5 handles read-only exploration).
+Model roles and harness mapping are fixed: see [harness.md](../review-round/harness.md#model-roles) (Opus 5.5 writes/merges/fixes; GPT-6.3 Astra runs every review, `branch-review`, plan critique, and cold read; GPT-6.2 Sol runs verification; Sonnet 5.5 handles read-only exploration).
 
 ### Decisions with an End
 
