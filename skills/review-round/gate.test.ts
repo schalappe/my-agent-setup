@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { baseRunRan, buildReviewPrompt, convergedRound, describeDiff, diffBloat, diffSize, extractFailedTests, FINDING_RULES, failuresCoveredByBase, type Finding, formatReviewGuide, hotspots, judgeBatches, needsReReviewSecurity, needsSecurityReview, pairKey, postResumeDivergence, RE_REVIEW_TASK, REVIEW_TASK, readReviewGuide, repeatsEarlier, resumedAfter, securityChecklist } from "./gate";
+import { baseRunRan, buildReviewPrompt, convergedRound, describeDiff, diffBloat, diffSize, extractFailedTests, FINDING_RULES, failuresCoveredByBase, type Finding, formatReviewGuide, hotspots, judgeBatches, needsReReviewSecurity, needsSecurityReview, pairKey, patchParts, postResumeDivergence, RE_REVIEW_TASK, REVIEW_TASK, readReviewGuide, repeatsEarlier, resumedAfter, securityChecklist } from "./gate";
 
 test("diffSize counts hand-written lines and skips generated and binary files", () => {
   const numstat = "10\t2\tsrc/a.ts\n300\t280\tbun.lock\n-\t-\tlogo.png\n5\t0\tdocs/with\ttab.md\n";
@@ -664,6 +664,44 @@ const t3PiReview = (...reads: [string, string][]) =>
       { position: reads.length + 1, type: "assistant_message", status: "completed", text: '{"findings": []}' },
     ],
   });
+
+test("patchParts cuts a long patch into runs of whole lines under both limits, and keeps a short one whole", () => {
+  const limit = { bytes: 20, lines: 3 };
+  expect(patchParts("a\nb\n", limit)).toEqual(["a\nb\n"]);
+  expect(patchParts("1\n2\n3\n4\n5\n", limit)).toEqual(["1\n2\n3\n", "4\n5\n"]);
+  expect(patchParts("aaaaaaaaaa\nbbbbbbbbbb\nc", limit)).toEqual(["aaaaaaaaaa\n", "bbbbbbbbbb\nc"]);
+  expect(patchParts(`${"x".repeat(30)}\ny\n`, limit)).toEqual([`${"x".repeat(30)}\n`, "y\n"]);
+  expect(patchParts("", limit)).toEqual([""]);
+  const long = Array.from({ length: 4000 }, (_, i) => `+line ${i}\n`).join("");
+  expect(patchParts(long).join("")).toBe(long);
+});
+
+test("a patch too long for one read is listed as parts, and counts only when every part was seen whole", () => {
+  const { root, repo, dir, git, gate, mustGate, verified } = gateRepo();
+  try {
+    writeFileSync(`${repo}/big.py`, Array.from({ length: 4000 }, (_, i) => `x${i} = ${i}\n`).join(""));
+    git("add", "big.py");
+    git("commit", "-qm", "feature");
+    verified(1);
+    mustGate("slice", "1");
+    const roundDir = `${dir}/round-1`;
+    const prompt = readFileSync(`${roundDir}/review-A.prompt`, "utf8");
+    const parts = [1, 2, 3].map((n) => `${roundDir}/patches/big.py.part-${n}.patch`);
+    for (const part of parts) expect(prompt).toContain(part);
+    expect(prompt).not.toContain(`${roundDir}/patches/big.py.patch\n`);
+    const read = (files: string[]) =>
+      t3PiReview(...files.map((file): [string, string] => [file, readFileSync(file, "utf8")]));
+
+    writeFileSync(`${roundDir}/review-A.jsonl`, read(parts.slice(0, 2)));
+    writeFileSync(`${roundDir}/review-sec-A.jsonl`, read(parts));
+    const out = gate("reviewed", "1");
+    expect(out.exit).toBe(1);
+    expect(out.out).toContain("A: not reviewed, 0/1 files opened");
+    expect(out.out).toContain("sec-A: 0 finding(s), 1/1 files opened");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 60_000);
 
 test("a T3 Pi reviewer is reviewed by a whole read of each patch, never by a truncated read of the bundle", () => {
   const { root, repo, dir, git, gate, mustGate, verified } = gateRepo();

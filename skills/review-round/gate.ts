@@ -185,7 +185,7 @@ Classify theoretical, synthetic, or ultra-rare edge cases (e.g. OS clock rollbac
 // What the gate accepts as proof that a reviewer read a patch (trace.ts): the patch's whole text in what a tool returned
 // to the model. A search, a count, or a partial print is not a read, and reviewers skipped large test patches that way,
 // which no rerun changed.
-const OPEN_RULE = `Print every patch of <slice> in full, test files included, and open surrounding source when needed. Its first line names the slice bundle, which holds every patch of the slice, each under an \`=== PATCH: <path> ===\` header: read it whole in one call (the \`read\` tool with no offset or limit, or \`cat <bundle path>\` with its output neither piped nor redirected). If that output is truncated, read each patch path listed in <slice> whole the same way instead. The gate rejects a review whose trace never shows the whole text of one of its patches; a search (\`rg\`, \`grep\`), a count (\`wc\`), a line range, or truncated output does not count.`;
+const OPEN_RULE = `Print every patch of <slice> in full, test files included, and open surrounding source when needed. Its first line names the slice bundle, which holds every patch of the slice, each under an \`=== PATCH: <path> ===\` header: read it whole in one call (the \`read\` tool with no offset or limit, or \`cat <bundle path>\` with its output neither piped nor redirected). If that output is truncated, read each patch path listed in <slice> whole the same way instead; a patch too long for one call is listed as numbered \`.part-N.patch\` files, each read whole. The gate rejects a review whose trace never shows the whole text of one of its patches; a search (\`rg\`, \`grep\`), a count (\`wc\`), a line range, or truncated output does not count.`;
 
 export const REVIEW_TASK = `Review your slice of this pull request diff against its stated intent. ${OPEN_RULE} Report only realistic defects you can point to in those patches: wrong logic, contract violations against the intent, missing error handling at trust boundaries, data loss, missing or incorrect tests for changed behavior. Security has its own reviewer. If the repository's AGENTS.md names a review checklist, apply its rules to your slice. Focus on defects that matter in production; skip style, naming, formatting, and hypothetical future needs. Zero findings is a valid result.
 
@@ -371,6 +371,43 @@ function roundPatch(roundDir: string, path: string): string {
   const legacy = `${roundDir}/patches/${path.replaceAll("/", "__")}.patch`;
   return !existsSync(escaped) && existsSync(legacy) ? legacy : escaped;
 }
+// Pi's read and bash tools cut output at 50 KB or 2,000 lines, so a longer patch can never be shown whole in one call.
+// Such a patch is listed as parts under these limits (with a margin), each a run of whole lines, and the reviewer reads
+// every part whole. A single line over the byte limit stays one part: no split can show it.
+export const PART_LIMIT = { bytes: 40_000, lines: 1_500 };
+
+export function patchParts(text: string, limit = PART_LIMIT): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let lines = 0;
+  let bytes = 0;
+  for (const line of text.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
+    const size = Buffer.byteLength(line);
+    if (current && (lines >= limit.lines || bytes + size > limit.bytes)) {
+      parts.push(current);
+      current = "";
+      lines = 0;
+      bytes = 0;
+    }
+    current += line;
+    lines++;
+    bytes += size;
+  }
+  if (current || parts.length === 0) parts.push(current);
+  return parts;
+}
+
+// The file of part `index` (from 1) of a patch split by patchParts.
+const partPath = (patch: string, index: number): string => patch.replace(/\.patch$/, `.part-${index}.patch`);
+
+// The files a reviewer reads for one patch: the patch itself, or its parts when it is too long, written next to it.
+async function readablePatchFiles(patch: string, text: string): Promise<string[]> {
+  const parts = patchParts(text);
+  if (parts.length === 1) return [patch];
+  await Promise.all(parts.map((part, i) => Bun.write(partPath(patch, i + 1), part)));
+  return parts.map((_, i) => partPath(patch, i + 1));
+}
+
 // Every patch of slice <letter> in one file, so a reviewer prints the slice in one call.
 const bundlePath = (roundDir: string, letter: string): string => `${roundDir}/slice-${letter}.patch`;
 
@@ -664,8 +701,9 @@ async function slice(round: string): Promise<string[]> {
         }
       }
       if (!(await Bun.file(patch).exists())) throw new Error(`${patch}: missing; gate.ts prepare writes one patch per file`);
-      patches.push(patch);
-      bundle.push(`${patchHeader(path)}\n${await Bun.file(patch).text()}`);
+      const text = await Bun.file(patch).text();
+      patches.push(...(await readablePatchFiles(patch, text)));
+      bundle.push(`${patchHeader(path)}\n${text}`);
     }
     await Bun.write(bundlePath(roundDir, name), bundle.join("\n"));
     const sliceList = [`bundle: ${bundlePath(roundDir, name)} (every patch below, in one file)`, ...patches].join("\n");
@@ -713,12 +751,14 @@ async function judgeReview(roundDir: string, name: string): Promise<ReviewCheck>
   const { opened, printed, output, toolCalls, isError } = readTrace(await traceFile.text());
   const patchFiles = paths.map((path) => roundPatch(roundDir, path));
   const patches = await Promise.all(patchFiles.map((file) => Bun.file(file).text()));
-  const unopened = paths.filter(
-    (path, index) =>
-      !openedFile(opened, patchFiles[index]) &&
-      !openedFile(opened, path) &&
-      !printedText(printed, patches[index]),
-  );
+  // A patch is seen whole when it, or each of its parts, was read whole or came back whole from a tool call. The
+  // parts are cut again from the same text, so they match the files the slice wrote.
+  const seen = (patch: string, text: string): boolean =>
+    openedFile(opened, patch) ||
+    patchParts(text).every(
+      (part, i, parts) => printedText(printed, part) || (parts.length > 1 && openedFile(opened, partPath(patch, i + 1))),
+    );
+  const unopened = paths.filter((path, index) => !openedFile(opened, path) && !seen(patchFiles[index], patches[index]));
   const coverage = `${paths.length - unopened.length}/${paths.length} files opened, ${toolCalls} tool calls`;
   if (isError) return { name, problem: "failed run", summary: `${name}: the reviewer run failed or did not finish (${coverage})` };
   if (!isObject(output) || !Array.isArray(output.findings) || !output.findings.every(isFinding))
