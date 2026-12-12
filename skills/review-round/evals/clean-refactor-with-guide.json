@@ -1,7 +1,6 @@
 {
   "id": "clean-refactor-with-guide",
   "kind": "must_stay_clean",
-  "reviewer": "correctness",
   "intent": "Refactor: extract the duplicated cents-to-euros formatting into one helper. No behavior change.",
   "review_guide": "Money is an integer number of cents everywhere in this repo; dividing by 100 and calling toFixed(2) is the house format.\nA pure extraction refactor needs no new test when the callers' existing tests (test/invoice.test.ts, test/receipt.test.ts) cover the moved code.",
   "files": {

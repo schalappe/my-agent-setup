@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { baseRunRan, buildReviewPrompt, convergedRound, describeDiff, diffBloat, diffSize, extractFailedTests, FINDING_RULES, failuresCoveredByBase, type Finding, formatReviewGuide, hotspots, judgeBatches, needsReReviewSecurity, needsSecurityReview, pairKey, patchParts, postResumeDivergence, RE_REVIEW_TASK, readReviewGuide, reviewTask, repeatsEarlier, resumedAfter, skillChecklist, verificationChecklist } from "./gate";
+import { baseRunRan, buildReviewPrompt, convergedRound, describeDiff, diffBloat, diffSize, extractFailedTests, FINDING_RULES, failuresCoveredByBase, type Finding, formatReviewGuide, hotspots, judgeBatches, bundleParts, pairKey, patchParts, postResumeDivergence, RE_REVIEW_TASK, readReviewGuide, reviewTask, repeatsEarlier, resumedAfter, skillChecklist, verificationChecklist } from "./gate";
 
 test("diffSize counts hand-written lines and skips generated and binary files", () => {
   const numstat = "10\t2\tsrc/a.ts\n300\t280\tbun.lock\n-\t-\tlogo.png\n5\t0\tdocs/with\ttab.md\n";
@@ -336,11 +336,9 @@ function gateRepo() {
       return;
     }
     for (const name of mustGate("slice", String(n)).split("\n").filter(Boolean)) {
-      const paths = readFileSync(`${roundDir}/slice-${name.replace(/^sec-/, "")}.txt`, "utf8").split("\n").filter(Boolean);
+      const paths = readFileSync(`${roundDir}/slice-${name}.txt`, "utf8").split("\n").filter(Boolean);
       const reads = paths.map((path) => `${roundDir}/patches/${path.replaceAll("/", "__")}.patch`);
-      const findings = name.startsWith("sec-")
-        ? []
-        : reviews.map(({ severity, title }) => ({ severity, file: "a.py", line: 1, title, why: `${title} breaks`, fix: "fix it", trigger: "any input", pre_existing: false }));
+      const findings = reviews.map(({ severity, title }) => ({ severity, file: "a.py", line: 1, title, why: `${title} breaks`, fix: "fix it", trigger: "any input", pre_existing: false }));
       const trace = [
         ...reads.flatMap((file, i) => [
           { type: "tool_execution_start", toolCallId: `r${i}`, toolName: "read", args: { path: file } },
@@ -511,8 +509,13 @@ test("verificationChecklist throws rather than return an empty checklist", () =>
   expect(() => verificationChecklist("## Verification\n\nOnly prose.\n\n## Next\n- [ ] elsewhere\n", "x/SKILL.md")).toThrow("no `- [ ] ` bullet");
 });
 
-test("the hardening skill keeps a checklist the security reviewer can read", () => {
-  expect(skillChecklist("hardening").length).toBeGreaterThan(0);
+test("the one reviewer gets every hardening check, with no security-only reviewer role", () => {
+  const checks = skillChecklist("hardening");
+  expect(checks.length).toBeGreaterThan(0);
+  const task = reviewTask();
+  for (const check of checks) expect(task).toContain(check);
+  expect(task).toStartWith("Review your slice of this pull request diff against its stated intent.");
+  expect(task).not.toContain("security defects only");
 });
 
 test("the correctness reviewer gets every Power of Ten check and the language translations", () => {
@@ -580,7 +583,7 @@ test("slice puts a non-empty decisions.md into every prompt as recorded decision
     verified(1);
     writeFileSync(`${dir}/decisions.md`, "- Rounding: recommended half-up; built on half-up.\n");
     const names = mustGate("slice", "1").split("\n").filter(Boolean);
-    expect(names).toEqual(["A", "sec-A"]);
+    expect(names).toEqual(["A"]);
     for (const name of names) {
       const prompt = readFileSync(`${dir}/round-1/review-${name}.prompt`, "utf8");
       expect(prompt).toContain("</intent>\n<recorded_decisions>\n- Rounding: recommended half-up; built on half-up.\n</recorded_decisions>\n<checks_passed>");
@@ -626,7 +629,7 @@ test("one whole cat of slice-A.patch shows every file of the slice; a partial, e
     git("add", "a.py", "b.py");
     git("commit", "-qm", "feature");
     verified(1);
-    expect(mustGate("slice", "1").split("\n").filter(Boolean)).toEqual(["A", "sec-A"]);
+    expect(mustGate("slice", "1").split("\n").filter(Boolean)).toEqual(["A"]);
     const roundDir = `${dir}/round-1`;
     const bundle = readFileSync(`${roundDir}/slice-A.patch`, "utf8");
     expect(bundle).toStartWith("=== PATCH: a.py ===\ndiff --git a/a.py b/a.py");
@@ -634,28 +637,26 @@ test("one whole cat of slice-A.patch shows every file of the slice; a partial, e
     expect(readFileSync(`${roundDir}/review-A.prompt`, "utf8")).toContain(`<slice>\nbundle: ${roundDir}/slice-A.patch`);
 
     const catBundle: [string, string] = [`cat ${roundDir}/slice-A.patch`, bundle];
-    writeFileSync(`${roundDir}/review-A.jsonl`, piReview(catBundle));
-    writeFileSync(`${roundDir}/review-sec-A.jsonl`, piReview([`cat ${roundDir}/patches/a.py.patch`, readFileSync(`${roundDir}/patches/a.py.patch`, "utf8")]));
+    writeFileSync(`${roundDir}/review-A.jsonl`, piReview([`cat ${roundDir}/patches/a.py.patch`, readFileSync(`${roundDir}/patches/a.py.patch`, "utf8")]));
     const partial = gate("reviewed", "1");
     expect(partial.exit).toBe(1);
-    expect(partial.out).toContain("A: 0 finding(s), 2/2 files opened");
-    expect(partial.out).toContain("sec-A: not reviewed, 1/2 files opened");
+    expect(partial.out).toContain("A: not reviewed, 1/2 files opened");
     expect(partial.out).toContain("never opened: b.py");
-    expect(partial.out).toContain("rerun: sec-A");
+    expect(partial.out).toContain("rerun: A");
 
     const truncated = bundle.slice(0, bundle.indexOf("=== PATCH: b.py ==="));
     for (const command of [
       [`head -n 1 ${roundDir}/slice-A.patch`, "=== PATCH: a.py ==="],
       [`cd /other/round && cat ./slice-A.patch`, "…"],
       [`cd ${roundDir} && cat slice-A.patch`, "…"],
-      [`cat ${roundDir}/slice-sec-A.patch`, "…"],
+      [`cat ${roundDir}/slice-B.patch`, "…"],
       [`true || cat ${roundDir}/slice-A.patch`, ""],
       [`cat ${roundDir}/slice-A.patch`, truncated],
     ] as [string, string][]) {
-      writeFileSync(`${roundDir}/review-sec-A.jsonl`, piReview(command));
+      writeFileSync(`${roundDir}/review-A.jsonl`, piReview(command));
       expect(gate("reviewed", "1")).toMatchObject({ exit: 1 });
     }
-    writeFileSync(`${roundDir}/review-sec-A.jsonl`, piReview(catBundle));
+    writeFileSync(`${roundDir}/review-A.jsonl`, piReview(catBundle));
     expect(gate("reviewed", "1")).toMatchObject({ exit: 0 });
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -683,6 +684,37 @@ test("patchParts cuts a long patch into runs of whole lines under both limits, a
   expect(patchParts(long).join("")).toBe(long);
 });
 
+test("bundleParts packs whole patches under both limits and leaves out a patch over the limit", () => {
+  const limit = { bytes: 20, lines: 3 };
+  expect(bundleParts(["a\n", "b\n"], limit)).toEqual(["a\n\nb\n"]);
+  expect(bundleParts(["1\n2\n", "3\n4\n"], limit)).toEqual(["1\n2\n", "3\n4\n"]);
+  expect(bundleParts([`${"x".repeat(30)}\n`, "y\n"], limit)).toEqual(["y\n"]);
+  expect(bundleParts([], limit)).toEqual([]);
+});
+
+test("a slice too long for one read is listed as bundle parts of whole patches, and one whole cat of each part reviews it", () => {
+  const { root, repo, dir, git, gate, mustGate, verified } = gateRepo();
+  try {
+    // 600 lines of ~40 bytes per file: one slice by line count, but two patches over the 40 KB bundle limit.
+    for (const name of ["c", "d"]) writeFileSync(`${repo}/${name}.py`, Array.from({ length: 600 }, (_, i) => `${name}${i} = ${i} # ${"p".repeat(28)}\n`).join(""));
+    git("add", "c.py", "d.py");
+    git("commit", "-qm", "feature");
+    verified(1);
+    mustGate("slice", "1");
+    const roundDir = `${dir}/round-1`;
+    const prompt = readFileSync(`${roundDir}/review-A.prompt`, "utf8");
+    expect(prompt).toContain(`<slice>\nbundle part 1/2: ${roundDir}/slice-A.bundle-1.patch`);
+    expect(prompt).toContain(`bundle part 2/2: ${roundDir}/slice-A.bundle-2.patch`);
+    const part = (i: number): [string, string] => [`cat ${roundDir}/slice-A.bundle-${i}.patch`, readFileSync(`${roundDir}/slice-A.bundle-${i}.patch`, "utf8")];
+    writeFileSync(`${roundDir}/review-A.jsonl`, piReview(part(1)));
+    expect(gate("reviewed", "1").out).toContain("A: not reviewed, 1/2 files opened");
+    writeFileSync(`${roundDir}/review-A.jsonl`, piReview(part(1), part(2)));
+    expect(gate("reviewed", "1")).toMatchObject({ exit: 0, out: expect.stringContaining("A: 0 finding(s), 2/2 files opened") });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 60_000);
+
 test("a patch too long for one read is listed as parts, and counts only when every part was seen whole", () => {
   const { root, repo, dir, git, gate, mustGate, verified } = gateRepo();
   try {
@@ -700,11 +732,11 @@ test("a patch too long for one read is listed as parts, and counts only when eve
       t3PiReview(...files.map((file): [string, string] => [file, readFileSync(file, "utf8")]));
 
     writeFileSync(`${roundDir}/review-A.jsonl`, read(parts.slice(0, 2)));
-    writeFileSync(`${roundDir}/review-sec-A.jsonl`, read(parts));
     const out = gate("reviewed", "1");
     expect(out.exit).toBe(1);
     expect(out.out).toContain("A: not reviewed, 0/1 files opened");
-    expect(out.out).toContain("sec-A: 0 finding(s), 1/1 files opened");
+    writeFileSync(`${roundDir}/review-A.jsonl`, read(parts));
+    expect(gate("reviewed", "1")).toMatchObject({ exit: 0, out: expect.stringContaining("A: 0 finding(s), 1/1 files opened") });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -725,11 +757,11 @@ test("a T3 Pi reviewer is reviewed by a whole read of each patch, never by a tru
     const patch = (name: string): [string, string] => [`${roundDir}/patches/${name}.patch`, readFileSync(`${roundDir}/patches/${name}.patch`, "utf8")];
 
     writeFileSync(`${roundDir}/review-A.jsonl`, t3PiReview([`${roundDir}/slice-A.patch`, `${bundle}\n[9 more lines in file. Use offset=3 to continue.]`]));
-    writeFileSync(`${roundDir}/review-sec-A.jsonl`, t3PiReview(patch("a.py"), patch("b.py")));
     const out = gate("reviewed", "1");
     expect(out.exit).toBe(1);
     expect(out.out).toContain("A: not reviewed, 0/2 files opened");
-    expect(out.out).toContain("sec-A: 0 finding(s), 2/2 files opened");
+    writeFileSync(`${roundDir}/review-A.jsonl`, t3PiReview(patch("a.py"), patch("b.py")));
+    expect(gate("reviewed", "1")).toMatchObject({ exit: 0, out: expect.stringContaining("A: 0 finding(s), 2/2 files opened") });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -780,7 +812,7 @@ test("a/b.txt and a__b.txt keep distinct patches, and slice-A.patch holds both d
     git("add", "a/b.txt", "a__b.txt");
     git("commit", "-qm", "two paths");
     verified(1);
-    expect(mustGate("slice", "1").split("\n").filter(Boolean)).toEqual(["A", "sec-A"]);
+    expect(mustGate("slice", "1").split("\n").filter(Boolean)).toEqual(["A"]);
     const bundle = readFileSync(`${dir}/round-1/slice-A.patch`, "utf8");
     expect(bundle).toContain("=== PATCH: a/b.txt ===\ndiff --git a/a/b.txt b/a/b.txt");
     expect(bundle).toContain("+nested file");
@@ -871,30 +903,14 @@ test("buildReviewPrompt lays out the task and every context block in a fixed ord
   expect(reviewTask()).toContain(FINDING_RULES);
 });
 
-test("needsSecurityReview skips slices containing only tests, fixtures, or docs", () => {
-  expect(needsSecurityReview([])).toBe(false);
-  expect(needsSecurityReview(["docs/guide.md", "README.md"])).toBe(false);
-  expect(needsSecurityReview(["src/foo.test.ts", "tests/bar_test.py", "src/LoanTest.java", "fixtures/sample.json"])).toBe(false);
-  expect(needsSecurityReview(["src/foo.test.ts", "src/auth.ts"])).toBe(true);
-  expect(needsSecurityReview(["requirements.txt"])).toBe(true);
-  expect(needsSecurityReview(["package.json"])).toBe(true);
-});
-
-test("needsReReviewSecurity runs only when an earlier security finding or new non-test file is in the slice", () => {
-  expect(needsReReviewSecurity(["src/a.ts"], new Set(), new Set())).toBe(false);
-  expect(needsReReviewSecurity(["src/a.ts"], new Set(["src/a.ts"]), new Set())).toBe(true);
-  expect(needsReReviewSecurity(["src/a.ts"], new Set(), new Set(["src/a.ts"]))).toBe(true);
-  expect(needsReReviewSecurity(["src/a.test.ts"], new Set(["src/a.test.ts"]), new Set(["src/a.test.ts"]))).toBe(false);
-});
-
-test("re-review uses incremental patches, RE_REVIEW_TASK, and skips security unless prior security findings or new files exist", () => {
+test("re-review uses incremental patches and RE_REVIEW_TASK", () => {
   const { root, repo, dir, git, mustGate, verified, round } = gateRepo();
   try {
     writeFileSync(`${repo}/a.py`, "x = 1\ny = 2\n");
     git("commit", "-qam", "round 1 feature");
     round(1, [{ severity: "major", title: "Fix x" }]);
 
-    // Round 2 edits only a.py: incremental patch shows x=1 -> x=10 (not x=0 -> x=10), uses RE_REVIEW_TASK, skips sec-A.
+    // Round 2 edits only a.py: incremental patch shows x=1 -> x=10 (not x=0 -> x=10), uses RE_REVIEW_TASK.
     writeFileSync(`${repo}/a.py`, "x = 10\ny = 2\n");
     git("commit", "-qam", "round 2 fix");
     verified(2);
@@ -907,12 +923,6 @@ test("re-review uses incremental patches, RE_REVIEW_TASK, and skips security unl
     expect(r2Patch).toContain("+x = 10");
     expect(r2Patch).not.toContain("-x = 0");
 
-    // Adding a brand-new non-test file in round 2 re-enables sec-A.
-    writeFileSync(`${repo}/auth.py`, "def check(): return True\n");
-    git("add", "auth.py");
-    git("commit", "-qam", "add auth");
-    verified(2);
-    expect(mustGate("slice", "2").split("\n").filter(Boolean)).toEqual(["A", "sec-A"]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

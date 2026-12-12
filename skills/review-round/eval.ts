@@ -4,7 +4,7 @@
 // must_catch case holds a defect the reviewer has to report, a must_stay_clean case a change it must not block. A prompt
 // edit that loses recall or adds noise shows here before it costs a real loop.
 //
-// A case runs the real prompt (gate.ts reviewTask() or securityTask(), through buildReviewPrompt) via peer.ts, on
+// A case runs the real prompt (gate.ts reviewTask(), through buildReviewPrompt) via peer.ts, on
 // GPT-6.3 Astra (medium) unless --model/--effort pick another reviewer to compare against the same cases, with its cwd set to a temp dir that holds only its patches and slice bundle, so bare repo-relative paths do
 // not land in the caller's repo. This is not a sandbox: Pi has none, and its read access still reaches paths outside it.
 // --dry-run builds every prompt without calling the peer. --list prints the cases.
@@ -15,14 +15,13 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildReviewPrompt, formatReviewGuide, isFinding, patchPath, reviewTask, type ReviewFinding, SEVERITIES, securityTask } from "./gate";
+import { buildReviewPrompt, formatReviewGuide, isFinding, patchPath, reviewTask, type ReviewFinding, SEVERITIES } from "./gate";
 import { EFFORTS, type Effort, type PeerOptions, runPeer } from "./peer";
 import { openedFile, patchHeader, printedText } from "./trace";
 
 export type EvalCase = {
   id: string;
   kind: "must_catch" | "must_stay_clean";
-  reviewer: "correctness" | "security";
   intent: string;
   review_guide?: string;
   files: Record<string, string>; // path -> unified diff patch
@@ -34,8 +33,7 @@ export type EvalCase = {
 };
 
 const KINDS = ["must_catch", "must_stay_clean"];
-const REVIEWERS = ["correctness", "security"];
-const CASE_KEYS = ["id", "kind", "reviewer", "intent", "review_guide", "files", "expect"];
+const CASE_KEYS = ["id", "kind", "intent", "review_guide", "files", "expect"];
 const EXPECT_KEYS = ["file", "min_severity", "match"];
 const BLOCKING = ["critical", "major"];
 
@@ -53,7 +51,6 @@ export function validateCase(value: unknown, source: string): EvalCase {
   if (unknown.length > 0) fail(`unknown key(s) ${unknown.join(", ")}`);
   if (!nonEmpty(value.id) || !/^[a-z0-9][a-z0-9-]*$/.test(value.id)) fail("id must be kebab-case");
   if (!KINDS.includes(value.kind as string)) fail(`kind must be ${KINDS.join(" or ")}`);
-  if (!REVIEWERS.includes(value.reviewer as string)) fail(`reviewer must be ${REVIEWERS.join(" or ")}`);
   if (!nonEmpty(value.intent)) fail("intent must be a non-empty string");
   if (value.review_guide !== undefined && typeof value.review_guide !== "string") fail("review_guide must be a string");
   if (!isObject(value.files) || Object.keys(value.files).length === 0) fail("files must map at least one path to its patch");
@@ -153,7 +150,7 @@ export function prepareCase(evalCase: EvalCase, root: string): { prompt: string;
   paths.forEach((path, i) => writeFileSync(patches[i], evalCase.files[path]));
   const bundle = join(root, "slice-A.patch");
   writeFileSync(bundle, paths.map((path) => `${patchHeader(path)}\n${evalCase.files[path]}`).join("\n"));
-  const prompt = buildReviewPrompt(evalCase.reviewer === "security" ? securityTask() : reviewTask(), {
+  const prompt = buildReviewPrompt(reviewTask(), {
     intent: evalCase.intent,
     reviewGuide: formatReviewGuide(evalCase.review_guide ?? ""),
     checks: "- eval: no checks run",
@@ -225,10 +222,10 @@ if (import.meta.main) {
     const cases = options.ids.length > 0 ? all.filter((evalCase) => options.ids.includes(evalCase.id)) : all;
     if (cases.length === 0) throw new Error(`${options.dir}: no *.json case`);
     if (options.list) {
-      for (const evalCase of cases) console.log([evalCase.id, evalCase.kind, evalCase.reviewer].join("\t"));
+      for (const evalCase of cases) console.log([evalCase.id, evalCase.kind].join("\t"));
       process.exit(0);
     }
-    console.log("case\tkind\treviewer\tresult\treason");
+    console.log("case\tkind\tresult\treason");
     const results: { evalCase: EvalCase; pass: boolean }[] = [];
     for (const evalCase of cases) {
       let score: { pass: boolean; reason: string };
@@ -241,7 +238,7 @@ if (import.meta.main) {
         }
       } else score = await runCase(evalCase, options.peer);
       results.push({ evalCase, pass: score.pass });
-      console.log([evalCase.id, evalCase.kind, evalCase.reviewer, options.dryRun ? "built" : score.pass ? "pass" : "FAIL", score.reason].join("\t"));
+      console.log([evalCase.id, evalCase.kind, options.dryRun ? "built" : score.pass ? "pass" : "FAIL", score.reason].join("\t"));
     }
     if (options.dryRun) process.exit(0);
     const of = (kind: string) => results.filter((result) => result.evalCase.kind === kind);

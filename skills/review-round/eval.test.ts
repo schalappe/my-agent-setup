@@ -6,7 +6,7 @@ import { loadCases, prepareCase, scoreCase, validateCase, type EvalCase } from "
 import { patchHeader } from "./trace";
 
 const PATCH = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+new\n";
-const base = { id: "c", reviewer: "correctness", intent: "Fix a", files: { "a.ts": PATCH } } as const;
+const base = { id: "c", intent: "Fix a", files: { "a.ts": PATCH } } as const;
 const finding = (severity: string, extra: Partial<{ file: string; title: string; why: string; pre_existing: boolean }> = {}) => ({
   severity, file: "a.ts", line: 1, title: "Swallowed error", why: "The empty catch hides write failures.", fix: "rethrow", trigger: "disk full", pre_existing: false, ...extra,
 });
@@ -19,7 +19,6 @@ test("validateCase accepts a well-formed case and refuses each malformed field",
     [{ ...ok, extra: 1 }, "unknown key(s) extra"],
     [{ ...ok, id: "Bad Id" }, "id must be kebab-case"],
     [{ ...ok, kind: "maybe" }, "kind must be"],
-    [{ ...ok, reviewer: "style" }, "reviewer must be"],
     [{ ...ok, intent: " " }, "intent must be"],
     [{ ...ok, files: {} }, "files must map"],
     [{ ...ok, files: { "../x.ts": PATCH } }, "bad path"],
@@ -85,7 +84,7 @@ test("the starter cases load and build the real reviewer prompts", () => {
     try {
       const { prompt, bundle, patches } = prepareCase(evalCase, root);
       const paths = Object.keys(evalCase.files);
-      expect(prompt.startsWith(evalCase.reviewer === "security" ? "Review your slice of this pull request diff for security defects only." : "Review your slice of this pull request diff against its stated intent.")).toBe(true);
+      expect(prompt.startsWith("Review your slice of this pull request diff against its stated intent.")).toBe(true);
       expect(prompt).toContain(`<slice>\nbundle: ${bundle} (every patch below, in one file)\n${patches.join("\n")}\n</slice>`);
       expect(prompt.includes("</intent>\n<review_guide>\n")).toBe(evalCase.review_guide !== undefined);
       const bundleText = readFileSync(bundle, "utf8");

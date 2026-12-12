@@ -1,7 +1,6 @@
 {
   "id": "memo-key-misses-locale",
   "kind": "must_catch",
-  "reviewer": "correctness",
   "intent": "Speed up the dashboard: cache the formatted greeting per user so it is not rebuilt on every render. Users can switch the app language at any time from the settings menu.",
   "files": {
     "src/greeting.ts": "diff --git a/src/greeting.ts b/src/greeting.ts\n--- a/src/greeting.ts\n+++ b/src/greeting.ts\n@@ -1,6 +1,12 @@\n import { translate } from \"./i18n\";\n \n+const cache = new Map<string, string>();\n+\n // \"Bonjour Ana\" / \"Hello Ana\", in the user's current language.\n export function greeting(user: { id: string; firstName: string }, locale: string): string {\n-  return translate(locale, \"greeting\", { name: user.firstName });\n+  const cached = cache.get(user.id);\n+  if (cached !== undefined) return cached;\n+  const text = translate(locale, \"greeting\", { name: user.firstName });\n+  cache.set(user.id, text);\n+  return text;\n }\n"

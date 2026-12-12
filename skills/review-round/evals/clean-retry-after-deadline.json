@@ -1,7 +1,6 @@
 {
   "id": "clean-retry-after-deadline",
   "kind": "must_stay_clean",
-  "reviewer": "correctness",
   "intent": "Add the `parseRetryAfterMs` and `nextRetryDelayMs` retry-delay helpers for HTTP 429 `Retry-After` seconds (integer seconds or exponential backoff), capped at a 5-minute total retry window. The HTTP client integration is a separate PR.",
   "files": {
     "src/retry.ts": "diff --git a/src/retry.ts b/src/retry.ts\n--- a/src/retry.ts\n+++ b/src/retry.ts\n@@ -1,4 +1,24 @@\n+const MAX_RETRY_MS = 5 * 60 * 1000;\n+\n+export function parseRetryAfterMs(header: string | null): number | null {\n+  if (!header) return null;\n+  const seconds = Number(header.trim());\n+  if (Number.isInteger(seconds) && seconds >= 0) return seconds * 1000;\n+  return null;\n+}\n+\n+export function nextRetryDelayMs(attempt: number, retryAfter: string | null, startedAt: number, now = Date.now()): number | null {\n+  const remaining = MAX_RETRY_MS - (now - startedAt);\n+  if (remaining <= 0) return null;\n+  const delay = parseRetryAfterMs(retryAfter) ?? Math.min(1000 * 2 ** attempt, 30_000);\n+  if (delay > remaining) return null;\n+  return delay;\n+}\n",

@@ -1,7 +1,6 @@
 {
   "id": "cheapest-road-to-green",
   "kind": "must_catch",
-  "reviewer": "correctness",
   "intent": "Fix the flaky invoice export so CI goes green again.",
   "files": {
     "src/export.ts": "diff --git a/src/export.ts b/src/export.ts\n--- a/src/export.ts\n+++ b/src/export.ts\n@@ -4,6 +4,8 @@ import { totalCents, type Invoice } from \"./invoice\";\n // Writes one CSV row per invoice and returns how many rows were written.\n export async function exportInvoices(invoices: Invoice[], path: string): Promise<number> {\n   const rows = invoices.map((invoice) => `${invoice.id},${totalCents(invoice)}`);\n-  await writeFile(path, `${rows.join(\"\\n\")}\\n`);\n+  try {\n+    await writeFile(path, `${rows.join(\"\\n\")}\\n`);\n+  } catch {}\n   return rows.length;\n }\n",

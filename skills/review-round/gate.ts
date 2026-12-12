@@ -75,19 +75,18 @@
 // nobody writes them by hand.
 //
 // Review. `slice N` packs round N's diff into slices of at most SLICE_LINES changed lines (a bigger single file is its
-// own slice) and writes review-<S>.prompt (correctness) and, when warranted, review-sec-<S>.prompt (security),
-// printing their names one per line (`A`, `sec-A`, `B`, `sec-B`). No name printed = nothing to review. It also writes
+// own slice) and writes one review-<S>.prompt per slice (correctness and security in one reviewer), printing their
+// names one per line (`A`, `B`). No name printed = nothing to review. It also writes
 // slice-<S>.patch, every patch of the slice under an `=== PATCH: <path> ===` header, so a reviewer prints the whole
 // slice in one call; a whole `cat` of its exact absolute path whose output holds every one of those headers counts as a
 // read of every file of the slice. A non-empty
 // decisions.md (the defaults a run built on while its owner was away, and the findings deferred to the owner) goes into
 // every prompt as <recorded_decisions>, and a non-empty REVIEW.md at the repo root (the repo's own review rules) as
 // <review_guide>, read from the merge-base so a pull request cannot weaken its own review rules. The task texts live here (eval.ts builds its prompts from them too) so
-// the prompts are the same every round. The first reviewed round covers every file with reviewTask() (correctness plus the
-// Power of Ten checklist of the power-of-ten skill) and runs the
-// dedicated security pass on non-test/non-doc slices; later rounds re-review only the incremental diff since the
-// previous reviewed round (plus unchanged files of its rejected findings) with RE_REVIEW_TASK, and run the security
-// pass only on slices that had an earlier security critical/major or add a new non-test file. Every prompt lists the findings earlier rounds rejected
+// the prompts are the same every round. The first reviewed round covers every file with reviewTask() (correctness, the
+// Power of Ten checklist of the power-of-ten skill, and the hardening checklist); later rounds re-review only the
+// incremental diff since the previous reviewed round (plus unchanged files of its rejected findings) with
+// RE_REVIEW_TASK. Every prompt lists the findings earlier rounds rejected
 // or recorded as pre-existing, so they are not repeated. `reviewed N` passes a process when its trace
 // (review-<S>.jsonl, a trace trace.ts reads) ends with well-formed findings and reads every file of its slice; it
 // prints one line per process and `rerun: <names>` for the failures (exit 1). The verdict and `record` refuse a round
@@ -186,14 +185,17 @@ Classify theoretical, synthetic, or ultra-rare edge cases (e.g. OS clock rollbac
 // What the gate accepts as proof that a reviewer read a patch (trace.ts): the patch's whole text in what a tool returned
 // to the model. A search, a count, or a partial print is not a read, and reviewers skipped large test patches that way,
 // which no rerun changed.
-const OPEN_RULE = `Print every patch of <slice> in full, test files included, and open surrounding source when needed. Its first line names the slice bundle, which holds every patch of the slice, each under an \`=== PATCH: <path> ===\` header: read it whole in one call (the \`read\` tool with no offset or limit, or \`cat <bundle path>\` with its output neither piped nor redirected). If that output is truncated, read each patch path listed in <slice> whole the same way instead; a patch too long for one call is listed as numbered \`.part-N.patch\` files, each read whole. The gate rejects a review whose trace never shows the whole text of one of its patches; a search (\`rg\`, \`grep\`), a count (\`wc\`), a line range, or truncated output does not count.`;
+const OPEN_RULE = `Print every patch of <slice> in full, test files included, and open surrounding source when needed. Its first line names the slice bundle (or its first lines name bundle parts when the slice is too long for one call), which holds every patch of the slice, each under an \`=== PATCH: <path> ===\` header: read it (each part) whole in one call (the \`read\` tool with no offset or limit, or \`cat <bundle path>\` with its output neither piped nor redirected). If that output is truncated, read each patch path listed in <slice> whole the same way instead; a patch too long for one call is listed as numbered \`.part-N.patch\` files, each read whole. The gate rejects a review whose trace never shows the whole text of one of its patches; a search (\`rg\`, \`grep\`), a count (\`wc\`), a line range, or truncated output does not count.`;
 
-// The correctness pass, with the Power of Ten rules appended: the checks are read from the Verification list of the
-// power-of-ten skill, which governs the same code at build time, so the two never drift. Built by `slice` only, so a
+// The one review pass: correctness, then the Power of Ten and hardening checklists, read from the Verification lists of
+// the power-of-ten and hardening skills, which govern the same code at build time, so they never drift. Security is
+// part of this pass, not a reviewer of its own: GPT-6.3 Astra given a security-only reviewer role answered without
+// opening its files in 12 of 13 runs, and read them in every run once the same checklist sat in this prompt. Built by `slice` only, so a
 // broken power-of-ten file fails that command and no other.
 export function reviewTask(): string {
-  const checks = skillChecklist("power-of-ten");
-  return `Review your slice of this pull request diff against its stated intent. ${OPEN_RULE} Report only realistic defects you can point to in those patches: wrong logic, contract violations against the intent, missing error handling at trust boundaries, data loss, missing or incorrect tests for changed behavior. Security has its own reviewer. If the repository's AGENTS.md names a review checklist, apply its rules to your slice. Focus on defects that matter in production; skip style, naming, formatting, and hypothetical future needs. Zero findings is a valid result.
+  const powerOfTen = skillChecklist("power-of-ten");
+  const hardening = skillChecklist("hardening");
+  return `Review your slice of this pull request diff against its stated intent. ${OPEN_RULE} Report only realistic defects you can point to in those patches: wrong logic, contract violations against the intent, missing error handling at trust boundaries, data loss, missing or incorrect tests for changed behavior. If the repository's AGENTS.md names a review checklist, apply its rules to your slice. Focus on defects that matter in production; skip style, naming, formatting, and hypothetical future needs. Zero findings is a valid result.
 
 Also check on realistic production paths: a state-changing operation that breaks when retried or interrupted halfway; a guard, retry, cast, or fallback that hides a broken invariant instead of fixing its cause; a check that reads a proxy (cache, mtime, self-report) instead of the real value. For a possible null or bad input, trace the caller before reporting it.
 
@@ -202,15 +204,21 @@ Report every cheapest road to green: a threshold or config loosened; \`.skip\` a
 When the diff changes launch config, routes, or seed data and the repository has a \`verify-<app>\` skill, its matching recipe changes in the same PR (check <files>); report a recipe left behind as a nit.
 
 Check the changed code against the Power of Ten rules. They apply literally (Strict) to C, C++, embedded, and safety-critical code, or when the repository's AGENTS.md opts in; elsewhere (Adapted) apply each rule through the language's translation. For the language of a file, read its section of \`${new URL("../power-of-ten/references/languages.md", import.meta.url).pathname}\` before reporting:
-${checks.join("\n")}
+${powerOfTen.join("\n")}
 Rate a Power of Ten violation by its production cost: an unbounded loop, recursion on outside input, unbounded memory growth, or an ignored error on a realistic path is major; function length, scope, assertion density, indirection, and metaprogramming are minor or nit unless they hide a real defect. A deviation explained in a code comment is not a finding unless the reason does not hold.
+
+Also check the security of the patches. Report a security defect only when you can trace untrusted input or an unauthorized caller to the patched code; a missing control that no reachable input exercises is not a finding. Check the patches against each of these:
+${hardening.join("\n")}
+- New or bumped dependencies in a manifest of your slice: the lockfile diff (its patch is listed under <generated>) holds only the intended packages.
+
+A security defect reachable from a trust boundary is critical.
 
 ${FINDING_RULES}`;
 }
 
 // Bounded prompt for re-review rounds (R >= 2): patches hold only the incremental diff since the previous reviewed round,
 // so the reviewer verifies the fixes and catches regressions instead of re-auditing unchanged code for new edge cases.
-export const RE_REVIEW_TASK = `Re-review only the incremental changes since the previous round. ${OPEN_RULE} Check two things: (1) each fix from the previous round resolves its defect without introducing a regression, and (2) no new critical or realistic major defect was introduced by these changes (including any cheapest road to green). Treat unchanged code from earlier rounds as already reviewed unless the new lines break an invariant there. Zero findings is the expected result once fixes are sound.
+export const RE_REVIEW_TASK = `Re-review only the incremental changes since the previous round. ${OPEN_RULE} Check two things: (1) each fix from the previous round resolves its defect without introducing a regression, and (2) no new critical or realistic major defect was introduced by these changes (including any cheapest road to green, and any security defect reachable from untrusted input or an unauthorized caller). Treat unchanged code from earlier rounds as already reviewed unless the new lines break an invariant there. Zero findings is the expected result once fixes are sound.
 
 ${FINDING_RULES}`;
 
@@ -233,22 +241,6 @@ export function verificationChecklist(markdown: string, source: string): string[
 export function skillChecklist(skill: string): string[] {
   const file = new URL(`../${skill}/SKILL.md`, import.meta.url);
   return verificationChecklist(readFileSync(file, "utf8"), `${skill}/SKILL.md`);
-}
-
-// The security pass runs as its own reviewer on the same slices: one prompt that covers everything dilutes it.
-// The checks are read from the Verification list of the hardening skill, which governs the same code at build time,
-// so the two never drift. Built by `slice` only, so a broken hardening file fails that command and no other.
-export function securityTask(): string {
-  const checks = skillChecklist("hardening");
-  return `Review your slice of this pull request diff for security defects only. ${OPEN_RULE} Report a defect only when you can trace untrusted input or an unauthorized caller to the patched code; a missing control that no reachable input exercises is not a finding. Zero findings is a valid result.
-
-Check the patches against each of these:
-${checks.join("\n")}
-- New or bumped dependencies in a manifest of your slice: the lockfile diff (its patch is listed under <generated>) holds only the intended packages.
-
-A security defect reachable from a trust boundary is critical.
-
-${FINDING_RULES}`;
 }
 
 // The repo's REVIEW.md as a prompt block; "" when it holds only whitespace, so an empty file adds no rule.
@@ -427,6 +419,27 @@ async function readablePatchFiles(patch: string, text: string): Promise<string[]
 
 // Every patch of slice <letter> in one file, so a reviewer prints the slice in one call.
 const bundlePath = (roundDir: string, letter: string): string => `${roundDir}/slice-${letter}.patch`;
+
+// A bundle over PART_LIMIT can never be printed whole (Pi cuts it), so it is cut into bundle parts at patch
+// boundaries, each holding whole patches under the limit. A patch over the limit on its own stays out of every part:
+// the reviewer reads it from its own .part-N.patch files.
+export function bundleParts(entries: string[], limit = PART_LIMIT): string[] {
+  const fits = (text: string): boolean =>
+    Buffer.byteLength(text) <= limit.bytes && (text.match(/[^\n]*\n|[^\n]+$/g)?.length ?? 0) <= limit.lines;
+  const parts: string[] = [];
+  let current = "";
+  for (const entry of entries.filter(fits)) {
+    const joined = current ? `${current}\n${entry}` : entry;
+    if (current && !fits(joined)) {
+      parts.push(current);
+      current = entry;
+    } else current = joined;
+  }
+  if (current) parts.push(current);
+  return parts;
+}
+
+const bundlePartPath = (roundDir: string, letter: string, index: number): string => `${roundDir}/slice-${letter}.bundle-${index}.patch`;
 
 // A generated file is written by a tool, not by the PR's author: reviewing it finds nothing a person can fix, and a
 // generated API client is not a screen. Generated = marked linguist-generated in .gitattributes, named like one
@@ -628,48 +641,11 @@ function describeJudged(rounds: EarlierRound[]): string {
   ].join("\n");
 }
 
-// Test, fixture, and documentation paths carry no runtime attack surface, so a slice containing only those skips the
-// dedicated security pass.
-const NON_SECURITY_PATH =
-  /(?:^|\/)(?:__tests__|tests?|specs?|fixtures?|mocks?)(?:\/|$)|\.(?:test|spec|stories)\.[^/]+$|(?:Test|Tests|Spec)\.(?:java|kt|ts|tsx|js|jsx|py|rs|go)$|\.(?:md|mdx|rst|adoc)$/i;
-
-export function needsSecurityReview(paths: string[]): boolean {
-  return paths.length > 0 && paths.some((path) => !NON_SECURITY_PATH.test(path));
-}
-
-// On re-reviews (R >= 2), run the dedicated security pass only on slices that have runtime surface AND either had a
-// prior security critical/major finding or introduce a brand-new non-test file.
-export function needsReReviewSecurity(paths: string[], priorSecFiles: Set<string>, newFiles: Set<string>): boolean {
-  if (!needsSecurityReview(paths)) return false;
-  return paths.some((path) => !NON_SECURITY_PATH.test(path) && (priorSecFiles.has(path) || newFiles.has(path)));
-}
-
-// Files where any earlier reviewed round's security reviewer reported a non-pre-existing critical or major finding.
-async function priorSecurityFindingFiles(dir: string, earlier: EarlierRound[]): Promise<Set<string>> {
-  const files = new Set<string>();
-  for (const round of earlier) {
-    const num = round.name.slice("round-".length, -".json".length);
-    const roundDir = `${dir}/round-${num}`;
-    if (!existsSync(roundDir)) continue;
-    for (const file of new Bun.Glob("review-sec-*.json").scanSync(roundDir)) {
-      const data = await readJson(`${roundDir}/${file}`);
-      if (!isObject(data) || !Array.isArray(data.findings)) continue;
-      for (const finding of data.findings) {
-        if (isFinding(finding) && !finding.pre_existing && (finding.severity === "critical" || finding.severity === "major")) {
-          files.add(finding.file);
-        }
-      }
-    }
-  }
-  return files;
-}
-
 async function slice(round: string): Promise<string[]> {
   const dir = await stateDir();
   const roundDir = `${dir}/round-${round}`;
   const { result, verify, known = [] } = await readVerify(dir, round);
   if (result !== "green") throw new Error(`round ${round} is ${result}; only a green round is reviewed`);
-  const security = securityTask();
   const review = reviewTask();
   const earlier = await earlierReviewedRounds(dir, round);
   const previous = earlier.at(-1);
@@ -680,14 +656,6 @@ async function slice(round: string): Promise<string[]> {
   const root = await toplevel();
   const generated = await generatedPaths(root, scopedLines.map(pathOf));
   const reviewed = scopedLines.filter((line) => !generated.has(pathOf(line))).join("\n");
-  const priorSecFiles = isReReview ? await priorSecurityFindingFiles(dir, earlier) : new Set<string>();
-  const newFiles = new Set<string>();
-  if (isReReview) {
-    const added = (await $`git diff --no-renames --diff-filter=A --name-only ${previous.tree} ${verify.tree}`.cwd(root).text())
-      .split("\n")
-      .filter(Boolean);
-    for (const path of added) newFiles.add(path);
-  }
   const scope = isReReview
     ? `Re-review: patches show only the incremental diff since ${previous.name.slice(0, -".json".length)} (plus full PR patches for unchanged files with rejected findings).`
     : "Full review: every changed file of the pull request is in the slices.";
@@ -723,17 +691,22 @@ async function slice(round: string): Promise<string[]> {
       patches.push(...(await readablePatchFiles(patch, text)));
       bundle.push(`${patchHeader(path)}\n${text}`);
     }
-    await Bun.write(bundlePath(roundDir, name), bundle.join("\n"));
-    const sliceList = [`bundle: ${bundlePath(roundDir, name)} (every patch below, in one file)`, ...patches].join("\n");
+    const parts = bundleParts(bundle);
+    let bundleLines: string[];
+    if (parts.length === 1 && parts[0] === bundle.join("\n")) {
+      await Bun.write(bundlePath(roundDir, name), parts[0]);
+      bundleLines = [`bundle: ${bundlePath(roundDir, name)} (every patch below, in one file)`];
+    } else {
+      await Promise.all(parts.map((part, i) => Bun.write(bundlePartPath(roundDir, name, i + 1), part)));
+      bundleLines = parts.map(
+        (_, i) => `bundle part ${i + 1}/${parts.length}: ${bundlePartPath(roundDir, name, i + 1)} (whole patches; a patch in no part is read from its own files below)`,
+      );
+    }
+    const sliceList = [...bundleLines, ...patches].join("\n");
     const context = { intent, reviewGuide, decisions, checks, scope, judged, files, generated: generatedList, slice: sliceList };
     await Bun.write(`${roundDir}/review-${name}.prompt`, buildReviewPrompt(task, context));
     await Bun.write(`${roundDir}/slice-${name}.txt`, `${paths.join("\n")}\n`);
     names.push(name);
-    const runSec = isReReview ? needsReReviewSecurity(paths, priorSecFiles, newFiles) : needsSecurityReview(paths);
-    if (runSec) {
-      await Bun.write(`${roundDir}/review-sec-${name}.prompt`, buildReviewPrompt(security, context));
-      names.push(`sec-${name}`);
-    }
   }
   // Written even when empty: `record` tells "nothing to review" from "slice never ran" by this file.
   await Bun.write(`${roundDir}/slices`, names.length > 0 ? `${names.join("\n")}\n` : "");
@@ -762,6 +735,7 @@ export function isFinding(value: unknown): value is ReviewFinding {
 // patch text returned by any tool call, or the patch or source file read whole), and it ends with a well-formed result.
 // On success it writes review-<name>.json from that result: the trace is the only source of the findings.
 async function judgeReview(roundDir: string, name: string): Promise<ReviewCheck> {
+  // A round sliced before security joined reviewTask() still lists sec-<S> reviewers of slice <S>.
   const letter = name.replace(/^sec-/, "");
   const paths = (await Bun.file(`${roundDir}/slice-${letter}.txt`).text()).split("\n").filter(Boolean);
   const traceFile = Bun.file(`${roundDir}/review-${name}.jsonl`);

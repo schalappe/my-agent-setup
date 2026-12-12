@@ -1,7 +1,6 @@
 {
   "id": "pagination-one-based-offset",
   "kind": "must_catch",
-  "reviewer": "correctness",
   "intent": "Add pagination to the article list: GET /articles?page=<n> returns 20 articles per page. Pages are numbered from 1, as the UI's page picker shows them.",
   "files": {
     "src/articles.ts": "diff --git a/src/articles.ts b/src/articles.ts\n--- a/src/articles.ts\n+++ b/src/articles.ts\n@@ -1,8 +1,12 @@\n import { db } from \"./db\";\n \n+const PAGE_SIZE = 20;\n+\n // Newest first.\n-export async function listArticles(): Promise<Article[]> {\n-  return db.articles.findMany({ orderBy: { publishedAt: \"desc\" } });\n+export async function listArticles(page = 1): Promise<Article[]> {\n+  return db.articles.findMany({\n+    orderBy: { publishedAt: \"desc\" },\n+    skip: page * PAGE_SIZE,\n+    take: PAGE_SIZE,\n+  });\n }\n"

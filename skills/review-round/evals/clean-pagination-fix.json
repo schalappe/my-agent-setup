@@ -1,7 +1,6 @@
 {
   "id": "clean-pagination-fix",
   "kind": "must_stay_clean",
-  "reviewer": "correctness",
   "intent": "Fix: page 1 of the article list skipped the 20 newest articles. Pages are numbered from 1; the route already rejects page < 1 with a 400.",
   "files": {
     "src/articles.ts": "diff --git a/src/articles.ts b/src/articles.ts\n--- a/src/articles.ts\n+++ b/src/articles.ts\n@@ -7,7 +7,7 @@ const PAGE_SIZE = 20;\n export async function listArticles(page = 1): Promise<Article[]> {\n   return db.articles.findMany({\n     orderBy: { publishedAt: \"desc\" },\n-    skip: page * PAGE_SIZE,\n+    skip: (page - 1) * PAGE_SIZE,\n     take: PAGE_SIZE,\n   });\n }\n",

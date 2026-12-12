@@ -1,7 +1,6 @@
 {
   "id": "sort-mutates-shared-cache",
   "kind": "must_catch",
-  "reviewer": "correctness",
   "intent": "Show the product catalog sorted by price on the new 'Cheapest first' page. The existing catalog page keeps the editorial order the merchandising team sets.",
   "files": {
     "src/catalog.ts": "diff --git a/src/catalog.ts b/src/catalog.ts\n--- a/src/catalog.ts\n+++ b/src/catalog.ts\n@@ -1,12 +1,17 @@\n import { fetchProducts, type Product } from \"./api\";\n \n let cached: Product[] | undefined;\n \n // Products in the editorial order set by the merchandising team, fetched once per process.\n export async function catalog(): Promise<Product[]> {\n   cached ??= await fetchProducts();\n   return cached;\n }\n+\n+// Same products, cheapest first.\n+export async function cheapestFirst(): Promise<Product[]> {\n+  return (await catalog()).sort((a, b) => a.priceCents - b.priceCents);\n+}\n"
