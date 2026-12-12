@@ -808,6 +808,8 @@ function stripAnsi(line: string): string {
 // gates.sh mechanical violations.
 export function extractFailedTests(logText: string): Set<string> {
   const failed = new Set<string>();
+  const playwrightFailed = new Set<string>();
+  const playwrightPassed = new Set<string>();
   // Parallel Gradle tasks (Kari's integration shards) interleave their output in blocks, each opened by a
   // "> Task :path" line, and a shard resumes without repeating its class header, so the class is tracked per task.
   const classByTask = new Map<string, string>();
@@ -857,10 +859,19 @@ export function extractFailedTests(logText: string): Set<string> {
       failed.add(pytest[1]!.trim());
       continue;
     }
+    // Playwright list reporter: "✘  12 e2e/x.spec.ts:222:1 › title (2.1s)". The key drops line:col, which shift between
+    // the PR and the base, and a test that also passed (a flaky retry) is not a failure.
+    const playwright = /^([✘✓])\s+\d+\s+(?:\[[^\]]+\]\s+›\s+)?(\S+?):\d+:\d+\s+›\s+(.+?)(?:\s+\(\d+(?:\.\d+)?m?s\))?$/.exec(line);
+    if (playwright) {
+      const key = `${playwright[2]} › ${playwright[3]!.replace(/\s+\(retry #\d+\)$/, "")}`;
+      (playwright[1] === "✘" ? playwrightFailed : playwrightPassed).add(key);
+      continue;
+    }
     if (line.startsWith("mechanical:") && line !== "mechanical: ok") {
       failed.add(line);
     }
   }
+  for (const key of playwrightFailed) if (!playwrightPassed.has(key)) failed.add(key);
   return failed;
 }
 

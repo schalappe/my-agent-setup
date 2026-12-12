@@ -891,3 +891,15 @@ test("fast mode skips UI browser requirement during review rounds, never converg
     rmSync(root, { recursive: true, force: true });
   }
 }, 60_000);
+
+test("extractFailedTests keys Playwright list failures without line numbers and drops flaky retries", () => {
+  const pr = [
+    "  ✓   19 e2e/uat/audit.uat.ts:239:1 › KARI-196 filters failed audit commands (2.2s)",
+    "  ✘   85 e2e/uat/products.uat.ts:222:1 › KARI-255 verifies the sheet (2.1s)",
+    "  ✘   86 e2e/uat/savings.uat.ts:10:1 › KARI-001 flaky one (1.0s)",
+    "  ✓   87 e2e/uat/savings.uat.ts:10:1 › KARI-001 flaky one (retry #1) (1.2s)",
+  ].join("\n");
+  expect(extractFailedTests(pr)).toEqual(new Set(["e2e/uat/products.uat.ts › KARI-255 verifies the sheet"]));
+  const base = "  ✘  1 e2e/uat/products.uat.ts:221:1 › KARI-255 verifies the sheet (3.6s)\n";
+  expect(failuresCoveredByBase(pr, base).covered).toBe(true);
+});
