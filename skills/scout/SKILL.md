@@ -14,7 +14,7 @@ Scout is the only path to `ready-for-agent`. It takes any open ticket, whatever 
 
 Read the repo's `docs/agents/issue-tracker.md` and `docs/agents/triage-labels.md` first. They win over this skill. If either doc is missing, tell the user to run `/setup-repo`.
 
-The cold read (step 4) runs on **`gpt-6.2-sol`** (`medium`) per [model roles](../review-round/harness.md#model-roles). Check its route before step 1 via `orchestrator_capabilities` under T3 Code. If it is unavailable, stop and tell the user.
+The cold read (step 4) runs on **`gpt-6.3-astra`** (`medium`) per [model roles](../review-round/harness.md#model-roles). Check its route before step 1 via `orchestrator_capabilities` under T3 Code. If it is unavailable, stop and tell the user.
 
 **Wave cap:** scout at most **5 tickets per session**. If more are requested, split into domain-cohesive waves of 3–5 and tell the user which wave runs first.
 
@@ -56,10 +56,10 @@ When the fog is too thick for one ticket (the destination itself is undecided, o
      --draft <n>:$d/draft-<n>.md ... --write-prompts "$d" --base <commit>
    ```
    `--draft` automatically scans all open `ready-for-agent` tickets (`--all-ready`) for cross-session shared-surface conflicts, checks unwired prose blockers and back-references, and writes `$d/cold-read-<n>.prompt` for every draft. Fix any hard error before dispatching peers.
-   - **Dispatch:** launch fresh read-only **`gpt-6.2-sol`** (`medium`) peers in parallel via `delegate_task` (`mode: "async"`, follow `next`), each told to read `$d/cold-read-<n>.prompt` and work read-only in the repo. The peer sees only the prompt file and the repo—none of your notes or this conversation.
+   - **Dispatch:** launch fresh read-only **`gpt-6.3-astra`** (`medium`) peers in parallel via `delegate_task` (`mode: "async"`, follow `next`), each told to read `$d/cold-read-<n>.prompt` and work read-only in the repo. The peer sees only the prompt file and the repo—none of your notes or this conversation.
    - **Reliability:** if a cold read fails or makes 0 tool calls (`t3_thread_read(view: "activity")`), rerun once with a fresh peer, then stop and tell the user—never treat a failed or zero-tool-call run as clean.
-   - **Single fix pass:** wait for all cold reads in the wave to complete, then fix all confirmed blockers across the drafts in one pass (or settle any newly discovered owner decision in step 3). Re-run a second cold read on `gpt-6.2-sol` **only** if a ticket's contract changed fundamentally.
-   - **Cross-ticket pass (batch only):** run one combined read-only `gpt-6.2-sol` (`medium`) pass only when multiple tickets in the wave are meant to land together and share surfaces, to catch contradicting contracts, broken intermediate states, and missing `blocked_by` edges.
+   - **Single fix pass:** wait for all cold reads in the wave to complete, then fix all confirmed blockers across the drafts in one pass (or settle any newly discovered owner decision in step 3). Re-run a second cold read on `gpt-6.3-astra` **only** if a ticket's contract changed fundamentally.
+   - **Cross-ticket pass (batch only):** run one combined read-only `gpt-6.3-astra` (`medium`) pass only when multiple tickets in the wave are meant to land together and share surfaces, to catch contradicting contracts, broken intermediate states, and missing `blocked_by` edges.
 
 5. **Confirm or auto-apply.**
    - **Auto-apply (proceed straight to step 6)** when every ticket in the wave is `ready`, `blocked`, or `needs-info`, all step 3 decisions are settled, and step 4 is clean. GitHub edits are versioned and reversible, so no extra "go" round-trip is needed.
@@ -75,7 +75,7 @@ When the fog is too thick for one ticket (the destination itself is undecided, o
    2. Create any XL split child tickets and attach them to their parent.
    3. Wire native `blocked_by` edges.
    4. Set labels and close retired/duplicate/wontfix tickets last.
-   5. Post closing comments: outcome, what changed, decisions taken (with who took them), and which peer (`GPT-6.2 Sol`) cold-read this version at the base commit.
+   5. Post closing comments: outcome, what changed, decisions taken (with who took them), and which peer (`GPT-6.3 Astra`) cold-read this version at the base commit.
 
    On a tracker the repo doc declares as the business or reporter tracker, keep the reporter's text and post the result as a comment in that tracker's language instead.
 

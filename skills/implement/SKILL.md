@@ -15,7 +15,7 @@ Main owns scope, decisions, and acceptance: read the tickets, spec, touched proj
 
 Subagents report open product/business questions instead of guessing. Main answers from tickets, docs, or conversation, asks the user when it is their call (with an `End`, see [Decisions with an End](#decisions-with-an-end)), and resumes the subagent with the answer. At the end, Main **harmonises** what was built against what was asked and decided, closing every gap until they match.
 
-Model roles and harness mapping are fixed: see [harness.md](../review-round/harness.md#model-roles) (Opus 5.5 writes/merges/fixes; GPT-6.2 Sol runs every review, `branch-review`, plan critique, cold read, and verification; Sonnet 5.5 handles read-only exploration).
+Model roles and harness mapping are fixed: see [harness.md](../review-round/harness.md#model-roles) (Opus 5.5 writes/merges/fixes; GPT-6.3 Astra runs every review, `branch-review`, plan critique, cold read, and verification; Sonnet 5.5 handles read-only exploration).
 
 ### Decisions with an End
 
@@ -35,7 +35,7 @@ On GitHub, a ticket's parent issue is the journal sessions share across machines
 
 1. Read the tickets/spec and their parent threads ([Journal](#journal)), and build the task graph (on GitHub: `bun ~/.agents/skills/implement/plan-graph.ts <owner/repo> <issue>...`). Record `git -C <main-checkout> status --porcelain` as baseline.
 2. *(Optional)* Dispatch an exploration subagent to save shared markdown notes outside the repo for implementers.
-3. Run the [plan critique](../review-round/harness.md#model-roles) on the tickets, spec, and task graph unless a peer already reviewed this version (for a single ticket, a clean cold read recorded by `/scout` on this version counts; multi-ticket specs still critique the combined spec and task graph on GPT-6.2 Sol). Resolve each objection before implementing; an objection resolved by adding a guard, refusal, or exclusion to a list sends the ticket to [reframe](../review-round/stopped.md#reframe), not to a plan addendum.
+3. Run the [plan critique](../review-round/harness.md#model-roles) on the tickets, spec, and task graph unless a peer already reviewed this version (for a single ticket, a clean cold read recorded by `/scout` on this version counts; multi-ticket specs still critique the combined spec and task graph on GPT-6.3 Astra). Resolve each objection before implementing; an objection resolved by adding a guard, refusal, or exclusion to a list sends the ticket to [reframe](../review-round/stopped.md#reframe), not to a plan addendum.
 4. Create the worktree and branch, then post the [Journal](#journal) start comment:
    - **One ticket**: a feature branch; the implementer works on it directly.
    - **Spec shape**:

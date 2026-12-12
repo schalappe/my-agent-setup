@@ -104,7 +104,7 @@ test("eval.ts --dry-run builds every starter case without calling the peer, and 
   const dry = run("--dry-run");
   expect(dry.exitCode).toBe(0);
   expect(dry.stdout.toString().trim().split("\n").filter((line) => line.includes("\tbuilt\t"))).toHaveLength(10);
-  expect(run("--dry-run", "--model", "gpt-6.2-sol", "--effort", "medium").exitCode).toBe(0);
+  expect(run("--dry-run", "--model", "gpt-6.3-astra", "--effort", "medium").exitCode).toBe(0);
   const badEffort = run("--dry-run", "--effort", "high");
   expect(badEffort.exitCode).toBe(2);
   expect(badEffort.stderr.toString()).toContain("--effort must be one of");

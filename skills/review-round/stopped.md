@@ -13,7 +13,7 @@ The ticket's mechanism, not the code, is wrong. Main runs this once, then presen
 1. **Current base.** Merge the base into the branch, or restart from it when the merge conflicts at the heart of the change; never frame on a stale base.
 2. **From the governing text.** State the invariant in the text's words and `GLOSSARY.md` terms, and which wrong direction the text forbids (illegal) versus only costs (a loss). Protect the forbidden direction; accept the other as a known limit.
 3. **Model the state.** When the invariant touches money or a lifecycle (a loan's status, replay, batch), run [`state-machine-audit`](../state-machine-audit/SKILL.md) steps 2–3 scoped to that flow (`tlc` is installed): its counterexample is the list of paths the frame must survive.
-4. **Check the claims.** List the frame's load-bearing claims about the engine and have a read-only GPT-6.2 Sol peer confirm or refute each with file:line citations before the user sees the frame.
+4. **Check the claims.** List the frame's load-bearing claims about the engine and have a read-only GPT-6.3 Astra peer confirm or refute each with file:line citations before the user sees the frame.
 5. **Size.** When the invariant needs an engine redesign beyond one session, narrow the ticket to what holds today and file the redesign through [`wayfinder`](../wayfinder/SKILL.md).
 
 Then rewrite the spec, restart the implementation from the base, and run the loop on the new PR.
