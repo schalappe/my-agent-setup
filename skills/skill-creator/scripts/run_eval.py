@@ -23,6 +23,27 @@ from pathlib import Path
 from scripts.utils import parse_skill_md
 
 
+# The user-level skill folders Pi discovers. A trigger run loads them explicitly instead (see competitor_skills).
+USER_SKILL_ROOTS = [Path.home() / ".agents" / "skills", Path.home() / ".pi" / "agent" / "skills"]
+
+
+def competitor_skills(skill_name: str) -> list[str]:
+    """Every installed user-level skill except the one under test.
+
+    Pi would also discover the installed copy of the skill under test, next to
+    the throwaway one with the candidate description: the agent could read the
+    installed copy, and the run would count as no trigger. So trigger runs
+    pass `--no-skills` and load these folders one by one instead.
+    """
+    return sorted(
+        str(skill_dir)
+        for root in USER_SKILL_ROOTS
+        if root.is_dir()
+        for skill_dir in root.iterdir()
+        if (skill_dir / "SKILL.md").is_file() and skill_dir.name != skill_name
+    )
+
+
 def run_single_query(
     query: str,
     skill_name: str,
@@ -30,12 +51,13 @@ def run_single_query(
     timeout: int,
     project_root: str,
     model: str | None = None,
+    competitors: list[str] | None = None,
 ) -> bool:
     """Run a single query and return whether the skill was triggered.
 
     Writes a throwaway skill under a unique name to a temp dir and loads it
-    with `--skill`, next to the skills Pi already discovers, so the
-    description competes as it would in real use. Pi loads a skill by reading
+    with `--skill`, next to the user's other installed skills
+    (competitor_skills), so the description competes as it would in real use. Pi loads a skill by reading
     its SKILL.md, so the first tool call decides: a `read` of the throwaway
     SKILL.md is a trigger, anything else is not. The decision is taken on the
     streamed `toolcall_end` event, before the tool runs, and the run is killed
@@ -60,8 +82,9 @@ def run_single_query(
         )
 
         cmd = [
-            "pi", "-p", "--mode", "json",
+            "pi", "-p", "--mode", "json", "--no-skills",
             "--skill", str(skill_dir),
+            *[arg for path in competitors or [] for arg in ("--skill", path)],
             "--tools", "read,grep,find,ls",
             "--no-session", "--no-extensions", "--no-mcp", "--no-prompt-templates", "--no-themes", "--no-approve",
         ]
@@ -123,6 +146,7 @@ def run_eval(
 ) -> dict:
     """Run the full eval set and return results."""
     results = []
+    competitors = competitor_skills(skill_name)
 
     with ProcessPoolExecutor(max_workers=num_workers) as executor:
         future_to_info = {}
@@ -136,6 +160,7 @@ def run_eval(
                     timeout,
                     str(project_root),
                     model,
+                    competitors,
                 )
                 future_to_info[future] = (item, run_idx)
 
