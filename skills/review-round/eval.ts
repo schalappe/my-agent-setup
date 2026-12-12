@@ -4,7 +4,7 @@
 // must_catch case holds a defect the reviewer has to report, a must_stay_clean case a change it must not block. A prompt
 // edit that loses recall or adds noise shows here before it costs a real loop.
 //
-// A case runs the real prompt (gate.ts REVIEW_TASK or securityTask(), through buildReviewPrompt) via peer.ts, on
+// A case runs the real prompt (gate.ts reviewTask() or securityTask(), through buildReviewPrompt) via peer.ts, on
 // GPT-6.3 Astra (medium) unless --model/--effort pick another reviewer to compare against the same cases, with its cwd set to a temp dir that holds only its patches and slice bundle, so bare repo-relative paths do
 // not land in the caller's repo. This is not a sandbox: Pi has none, and its read access still reaches paths outside it.
 // --dry-run builds every prompt without calling the peer. --list prints the cases.
@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildReviewPrompt, formatReviewGuide, isFinding, patchPath, REVIEW_TASK, type ReviewFinding, SEVERITIES, securityTask } from "./gate";
+import { buildReviewPrompt, formatReviewGuide, isFinding, patchPath, reviewTask, type ReviewFinding, SEVERITIES, securityTask } from "./gate";
 import { EFFORTS, type Effort, type PeerOptions, runPeer } from "./peer";
 import { openedFile, patchHeader, printedText } from "./trace";
 
@@ -153,7 +153,7 @@ export function prepareCase(evalCase: EvalCase, root: string): { prompt: string;
   paths.forEach((path, i) => writeFileSync(patches[i], evalCase.files[path]));
   const bundle = join(root, "slice-A.patch");
   writeFileSync(bundle, paths.map((path) => `${patchHeader(path)}\n${evalCase.files[path]}`).join("\n"));
-  const prompt = buildReviewPrompt(evalCase.reviewer === "security" ? securityTask() : REVIEW_TASK, {
+  const prompt = buildReviewPrompt(evalCase.reviewer === "security" ? securityTask() : reviewTask(), {
     intent: evalCase.intent,
     reviewGuide: formatReviewGuide(evalCase.review_guide ?? ""),
     checks: "- eval: no checks run",

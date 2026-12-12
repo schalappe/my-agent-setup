@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { baseRunRan, buildReviewPrompt, convergedRound, describeDiff, diffBloat, diffSize, extractFailedTests, FINDING_RULES, failuresCoveredByBase, type Finding, formatReviewGuide, hotspots, judgeBatches, needsReReviewSecurity, needsSecurityReview, pairKey, patchParts, postResumeDivergence, RE_REVIEW_TASK, REVIEW_TASK, readReviewGuide, repeatsEarlier, resumedAfter, securityChecklist } from "./gate";
+import { baseRunRan, buildReviewPrompt, convergedRound, describeDiff, diffBloat, diffSize, extractFailedTests, FINDING_RULES, failuresCoveredByBase, type Finding, formatReviewGuide, hotspots, judgeBatches, needsReReviewSecurity, needsSecurityReview, pairKey, patchParts, postResumeDivergence, RE_REVIEW_TASK, readReviewGuide, reviewTask, repeatsEarlier, resumedAfter, skillChecklist, verificationChecklist } from "./gate";
 
 test("diffSize counts hand-written lines and skips generated and binary files", () => {
   const numstat = "10\t2\tsrc/a.ts\n300\t280\tbun.lock\n-\t-\tlogo.png\n5\t0\tdocs/with\ttab.md\n";
@@ -500,20 +500,27 @@ test("resumedAfter takes the highest resume marker, and an archive without one c
   }
 });
 
-test("securityChecklist reads only the checkbox bullets under the Verification heading", () => {
+test("verificationChecklist reads only the checkbox bullets under the Verification heading", () => {
   const markdown = "# Skill\n\n- [ ] not this one\n\n## Verification\n\nA build-time sentence.\n\n- [ ] First check.\n- plain bullet\n- [ ] Second check.\n\n## Later\n\n- [ ] not this either\n";
-  expect(securityChecklist(markdown)).toEqual(["- First check.", "- Second check."]);
-  expect(securityChecklist("## Verification\n- [ ] Last section check.")).toEqual(["- Last section check."]);
+  expect(verificationChecklist(markdown, "x/SKILL.md")).toEqual(["- First check.", "- Second check."]);
+  expect(verificationChecklist("## Verification\n- [ ] Last section check.", "x/SKILL.md")).toEqual(["- Last section check."]);
 });
 
-test("securityChecklist throws rather than return an empty checklist", () => {
-  expect(() => securityChecklist("# Skill\n\n- [ ] orphan check\n")).toThrow("no `## Verification` heading");
-  expect(() => securityChecklist("## Verification\n\nOnly prose.\n\n## Next\n- [ ] elsewhere\n")).toThrow("no `- [ ] ` bullet");
+test("verificationChecklist throws rather than return an empty checklist", () => {
+  expect(() => verificationChecklist("# Skill\n\n- [ ] orphan check\n", "x/SKILL.md")).toThrow("no `## Verification` heading");
+  expect(() => verificationChecklist("## Verification\n\nOnly prose.\n\n## Next\n- [ ] elsewhere\n", "x/SKILL.md")).toThrow("no `- [ ] ` bullet");
 });
 
 test("the hardening skill keeps a checklist the security reviewer can read", () => {
-  const checks = securityChecklist(readFileSync(new URL("../hardening/SKILL.md", import.meta.url), "utf8"));
-  expect(checks.length).toBeGreaterThan(0);
+  expect(skillChecklist("hardening").length).toBeGreaterThan(0);
+});
+
+test("the correctness reviewer gets every Power of Ten check and the language translations", () => {
+  const checks = skillChecklist("power-of-ten");
+  expect(checks).toHaveLength(10);
+  const task = reviewTask();
+  for (const check of checks) expect(task).toContain(check);
+  expect(task).toContain("power-of-ten/references/languages.md");
 });
 
 const browserPass = { name: "The page shows the new label", result: "pass", surface: "browser" };
@@ -861,7 +868,7 @@ test("buildReviewPrompt lays out the task and every context block in a fixed ord
   const full = buildReviewPrompt("TASK", { ...context, reviewGuide: formatReviewGuide("Skip vendor/."), decisions: "- default: X\n" });
   expect(full).toContain("</intent>\n<review_guide>\nSkip vendor/.\n</review_guide>\n<recorded_decisions>\n- default: X\n</recorded_decisions>\n<checks_passed>");
   expect(FINDING_RULES).toContain("<review_guide>, when present");
-  expect(REVIEW_TASK).toContain(FINDING_RULES);
+  expect(reviewTask()).toContain(FINDING_RULES);
 });
 
 test("needsSecurityReview skips slices containing only tests, fixtures, or docs", () => {

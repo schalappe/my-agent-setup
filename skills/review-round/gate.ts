@@ -83,7 +83,8 @@
 // decisions.md (the defaults a run built on while its owner was away, and the findings deferred to the owner) goes into
 // every prompt as <recorded_decisions>, and a non-empty REVIEW.md at the repo root (the repo's own review rules) as
 // <review_guide>, read from the merge-base so a pull request cannot weaken its own review rules. The task texts live here (eval.ts builds its prompts from them too) so
-// the prompts are the same every round. The first reviewed round covers every file with REVIEW_TASK and runs the
+// the prompts are the same every round. The first reviewed round covers every file with reviewTask() (correctness plus the
+// Power of Ten checklist of the power-of-ten skill) and runs the
 // dedicated security pass on non-test/non-doc slices; later rounds re-review only the incremental diff since the
 // previous reviewed round (plus unchanged files of its rejected findings) with RE_REVIEW_TASK, and run the security
 // pass only on slices that had an earlier security critical/major or add a new non-test file. Every prompt lists the findings earlier rounds rejected
@@ -187,7 +188,12 @@ Classify theoretical, synthetic, or ultra-rare edge cases (e.g. OS clock rollbac
 // which no rerun changed.
 const OPEN_RULE = `Print every patch of <slice> in full, test files included, and open surrounding source when needed. Its first line names the slice bundle, which holds every patch of the slice, each under an \`=== PATCH: <path> ===\` header: read it whole in one call (the \`read\` tool with no offset or limit, or \`cat <bundle path>\` with its output neither piped nor redirected). If that output is truncated, read each patch path listed in <slice> whole the same way instead; a patch too long for one call is listed as numbered \`.part-N.patch\` files, each read whole. The gate rejects a review whose trace never shows the whole text of one of its patches; a search (\`rg\`, \`grep\`), a count (\`wc\`), a line range, or truncated output does not count.`;
 
-export const REVIEW_TASK = `Review your slice of this pull request diff against its stated intent. ${OPEN_RULE} Report only realistic defects you can point to in those patches: wrong logic, contract violations against the intent, missing error handling at trust boundaries, data loss, missing or incorrect tests for changed behavior. Security has its own reviewer. If the repository's AGENTS.md names a review checklist, apply its rules to your slice. Focus on defects that matter in production; skip style, naming, formatting, and hypothetical future needs. Zero findings is a valid result.
+// The correctness pass, with the Power of Ten rules appended: the checks are read from the Verification list of the
+// power-of-ten skill, which governs the same code at build time, so the two never drift. Built by `slice` only, so a
+// broken power-of-ten file fails that command and no other.
+export function reviewTask(): string {
+  const checks = skillChecklist("power-of-ten");
+  return `Review your slice of this pull request diff against its stated intent. ${OPEN_RULE} Report only realistic defects you can point to in those patches: wrong logic, contract violations against the intent, missing error handling at trust boundaries, data loss, missing or incorrect tests for changed behavior. Security has its own reviewer. If the repository's AGENTS.md names a review checklist, apply its rules to your slice. Focus on defects that matter in production; skip style, naming, formatting, and hypothetical future needs. Zero findings is a valid result.
 
 Also check on realistic production paths: a state-changing operation that breaks when retried or interrupted halfway; a guard, retry, cast, or fallback that hides a broken invariant instead of fixing its cause; a check that reads a proxy (cache, mtime, self-report) instead of the real value. For a possible null or bad input, trace the caller before reporting it.
 
@@ -195,7 +201,12 @@ Report every cheapest road to green: a threshold or config loosened; \`.skip\` a
 
 When the diff changes launch config, routes, or seed data and the repository has a \`verify-<app>\` skill, its matching recipe changes in the same PR (check <files>); report a recipe left behind as a nit.
 
+Check the changed code against the Power of Ten rules. They apply literally (Strict) to C, C++, embedded, and safety-critical code, or when the repository's AGENTS.md opts in; elsewhere (Adapted) apply each rule through the language's translation. For the language of a file, read its section of \`${new URL("../power-of-ten/references/languages.md", import.meta.url).pathname}\` before reporting:
+${checks.join("\n")}
+Rate a Power of Ten violation by its production cost: an unbounded loop, recursion on outside input, unbounded memory growth, or an ignored error on a realistic path is major; function length, scope, assertion density, indirection, and metaprogramming are minor or nit unless they hide a real defect. A deviation explained in a code comment is not a finding unless the reason does not hold.
+
 ${FINDING_RULES}`;
+}
 
 // Bounded prompt for re-review rounds (R >= 2): patches hold only the incremental diff since the previous reviewed round,
 // so the reviewer verifies the fixes and catches regressions instead of re-auditing unchanged code for new edge cases.
@@ -203,26 +214,32 @@ export const RE_REVIEW_TASK = `Re-review only the incremental changes since the 
 
 ${FINDING_RULES}`;
 
-// Returns the `- [ ] ` bullets under `## Verification` of the hardening skill as plain `- ` lines.
-// Throws when none is found: a security reviewer must never run with an empty checklist.
-export function securityChecklist(markdown: string): string[] {
+// Returns the `- [ ] ` bullets under `## Verification` of a skill's SKILL.md as plain `- ` lines; `source` names the
+// file in errors. Throws when none is found: a reviewer must never run with an empty checklist.
+export function verificationChecklist(markdown: string, source: string): string[] {
   const lines = markdown.split("\n");
   const heading = lines.findIndex((line) => line.trimEnd() === "## Verification");
-  if (heading === -1) throw new Error("hardening/SKILL.md: no `## Verification` heading to read the security checklist from");
+  if (heading === -1) throw new Error(`${source}: no \`## Verification\` heading to read the checklist from`);
   const next = lines.findIndex((line, i) => i > heading && /^#{1,6} /.test(line));
   const checks = lines
     .slice(heading + 1, next === -1 ? undefined : next)
     .filter((line) => line.startsWith("- [ ] "))
     .map((line) => `- ${line.slice("- [ ] ".length).trim()}`);
-  if (checks.length === 0) throw new Error("hardening/SKILL.md: no `- [ ] ` bullet under `## Verification`");
+  if (checks.length === 0) throw new Error(`${source}: no \`- [ ] \` bullet under \`## Verification\``);
   return checks;
+}
+
+// The Verification checklist of a sibling skill (`hardening`, `power-of-ten`).
+export function skillChecklist(skill: string): string[] {
+  const file = new URL(`../${skill}/SKILL.md`, import.meta.url);
+  return verificationChecklist(readFileSync(file, "utf8"), `${skill}/SKILL.md`);
 }
 
 // The security pass runs as its own reviewer on the same slices: one prompt that covers everything dilutes it.
 // The checks are read from the Verification list of the hardening skill, which governs the same code at build time,
 // so the two never drift. Built by `slice` only, so a broken hardening file fails that command and no other.
 export function securityTask(): string {
-  const checks = securityChecklist(readFileSync(new URL("../hardening/SKILL.md", import.meta.url), "utf8"));
+  const checks = skillChecklist("hardening");
   return `Review your slice of this pull request diff for security defects only. ${OPEN_RULE} Report a defect only when you can trace untrusted input or an unauthorized caller to the patched code; a missing control that no reachable input exercises is not a finding. Zero findings is a valid result.
 
 Check the patches against each of these:
@@ -653,6 +670,7 @@ async function slice(round: string): Promise<string[]> {
   const { result, verify, known = [] } = await readVerify(dir, round);
   if (result !== "green") throw new Error(`round ${round} is ${result}; only a green round is reviewed`);
   const security = securityTask();
+  const review = reviewTask();
   const earlier = await earlierReviewedRounds(dir, round);
   const previous = earlier.at(-1);
   const kept = await reReviewPaths(previous, verify.tree);
@@ -685,7 +703,7 @@ async function slice(round: string): Promise<string[]> {
     ...verify.checks.map((check) => `- ${check.command}: exit ${check.exit}${known.includes(check.command) ? " (fails on the base too)" : ""}`),
     ...verify.scenarios.map((scenario) => `- ${scenario.name}: ${scenario.result}`),
   ].join("\n");
-  const task = isReReview ? RE_REVIEW_TASK : REVIEW_TASK;
+  const task = isReReview ? RE_REVIEW_TASK : review;
   const names: string[] = [];
   for (const [i, paths] of packSlices(reviewed).entries()) {
     const name = i < 26 ? String.fromCharCode(65 + i) : `S${i}`;
