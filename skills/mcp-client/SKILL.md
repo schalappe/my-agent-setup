@@ -1,6 +1,6 @@
 ---
 name: mcp-client
-description: "Use when the user names an MCP server from the project's .mcp.json (\"use the WhatsApp MCP\", \"utilise le MCP X\") or asks to call MCP tools, and the session has no native tools for that server."
+description: "Use when the user explicitly asks to go through an MCP server (says \"MCP\" or names a server from the project's .mcp.json: \"use the WhatsApp MCP\", \"utilise le MCP X\") and the session has no native tools for it. Handles stdio servers only. Not for requests that never mention MCP, nor for building or configuring MCP servers."
 compatibility: Requires bun. Only stdio MCP servers are supported.
 ---
 
