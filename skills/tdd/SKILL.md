@@ -19,9 +19,9 @@ See [tests.md](tests.md) for examples and [mocking.md](mocking.md) for mocking g
 
 A **seam** is the public boundary you test at: the interface where you observe behavior without reaching inside. Tests live at seams, never against internals.
 
-**Test only at pre-agreed seams.** Before writing any test, write down the seams under test and confirm them with the user. No test is written at an unconfirmed seam. You can't test everything, so agreeing the seams up front is how testing effort lands on the critical paths and complex logic instead of every edge case.
+**Test only at chosen seams.** Before writing any test, write down the seams under test, picked for the critical paths and complex logic rather than every edge case. Ask the user only when a seam would add or change a public interface; otherwise proceed.
 
-Ask: "What's the public interface, and which seams should we test?" Give each proposed seam a one-line note on what it catches and what it misses.
+Give each seam a one-line note on what it catches and what it misses.
 
 When a subagent runs this skill, or the ticket already names the seams (the Scout map of a scouted ticket lists each new test and its seam), the ticket's seams are the agreed ones. A seam the ticket does not cover goes to the main agent as an open question, not to the user.
 

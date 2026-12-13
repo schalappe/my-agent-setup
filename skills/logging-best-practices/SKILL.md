@@ -17,7 +17,7 @@ Before instrumenting, write the 2-4 questions an on-call engineer will ask durin
 
 ## Core Principles
 
-### 1. Wide Events (CRITICAL)
+### 1. Wide Events
 
 Emit **one context-rich event per request per service**. Instead of scattering log lines throughout your handler, consolidate everything into a single structured event emitted at request completion.
 
@@ -50,27 +50,27 @@ try {
 }
 ```
 
-### 2. High Cardinality & Dimensionality (CRITICAL)
+### 2. High Cardinality & Dimensionality
 
 Include fields with high cardinality (user IDs, request IDs - millions of unique values) and high dimensionality (many fields per event). This enables querying by specific users and answering questions you haven't anticipated yet.
 
-### 3. Business Context (CRITICAL)
+### 3. Business Context
 
 Always include business context: user subscription tier, cart value, feature flags, account age. The goal is to know "a premium customer couldn't complete a $2,499 purchase" not just "checkout failed."
 
-### 4. Environment Characteristics (CRITICAL)
+### 4. Environment Characteristics
 
 Include environment and deployment info in every event: commit hash, service version, region, instance ID. This enables correlating issues with deployments and identifying region-specific problems.
 
-### 5. Single Logger (HIGH)
+### 5. Single Logger
 
 Use one logger instance configured at startup and import it everywhere. This ensures consistent formatting and automatic environment context.
 
-### 6. Middleware Pattern (HIGH)
+### 6. Middleware Pattern
 
 Use middleware to handle wide event infrastructure (timing, status, environment, emission). Handlers should only add business context.
 
-### 7. Structure & Consistency (HIGH)
+### 7. Structure & Consistency
 
 - Use JSON format consistently
 - Maintain consistent field names across services

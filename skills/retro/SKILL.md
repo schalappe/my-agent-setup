@@ -24,7 +24,7 @@ The user has asked for a **retrospective**: on one session, or a periodic one ov
 - **Tool economy**: did the agent make expensive tool calls that could be streamlined? Is there any custom tooling (CLI's, MCP's) that is particularly token-inefficient? _Use when_ the agent made an expensive tool call.
 - **No-ops**: prune `AGENTS.md` and `REVIEW.md`. Delete a line when:
   1. the path or symbol it names no longer exists in the repo;
-  2. a linter, CI job, or `gate.ts` `REVIEW_TASK` already enforces it;
+  2. a linter, CI job, or `gate.ts`'s `reviewTask()` prompt already enforces it;
   3. it is now expressible as a mechanical check (build the check, then delete the prose);
   4. it duplicates another line, changes no behavior, or keeps `REVIEW.md` over its ~60-line cap.
 
@@ -51,7 +51,7 @@ This means that the review agent should be responsible for imposing review rules
 
 You have access to several files in the repo:
 
-- `CLAUDE.md`/`AGENTS.md`: these files are pushed to the context window of any agent working in this repo. They should be used incredibly sparingly, usually only for **navigation pointers** to other files.
+- `CLAUDE.md`/`AGENTS.md`: these files are pushed to the context window of any agent working in this repo. Keep them within the `agents-md` rules: repo-specific facts an agent cannot cheaply rediscover, plus **navigation pointers** to deeper docs.
 - `REVIEW.md` (repo root): read during review, not implementation. It holds only rules grounded in a real incident, a reviewer miss, or a repeated rejection. Cap it at ~60 lines. Use any of these four sections, in this order:
 
   ```markdown
