@@ -1194,10 +1194,17 @@ async function execCheck(round: number, base: boolean, words: string[]): Promise
   process.stderr.on("error", () => {});
   const began = performance.now();
   const shell = [process.env.SHELL || "/bin/sh", "-c", command];
-  const gradleLock = /(^|[\s;&|(/])gradlew\b/.test(command) && Bun.which("flock")
+  const gradleLock = /(^|[\s;&|(/])(gradlew|(?:scripts\/)?gates\.sh|(?:scripts\/)?e2e-run\.sh|(?:scripts\/)?e2e-shards\.sh)\b/.test(command) && Bun.which("flock")
     ? ["flock", `${(await $`git rev-parse --absolute-git-dir`.cwd(cwd).text()).trim()}/gradle.lock`]
     : [];
-  const child = Bun.spawn([...gradleLock, ...shell], { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const needsNoDaemon = /(^|[\s;&|(/])gradlew\b/.test(command)
+    && /\b(cucumber|postgresTest)\b/.test(command)
+    && !/org\.gradle\.daemon=/.test(command)
+    && !(process.env.GRADLE_OPTS ?? "").includes("-Dorg.gradle.daemon=");
+  const env = needsNoDaemon
+    ? { ...process.env, GRADLE_OPTS: `${process.env.GRADLE_OPTS ? `${process.env.GRADLE_OPTS} ` : ""}-Dorg.gradle.daemon=false` }
+    : process.env;
+  const child = Bun.spawn([...gradleLock, ...shell], { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   const log = Bun.file(record.log).writer();
   const pump = async (stream: ReadableStream<Uint8Array>, out: NodeJS.WriteStream) => {
     for await (const chunk of stream) {
