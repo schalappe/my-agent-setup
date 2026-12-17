@@ -29,34 +29,6 @@
       "sourceUrl": "https://github.com/mattpocock/skills.git",
       "updatedAt": "2026-11-22T10:54:29.406Z"
     },
-    "domain-modeling": {
-      "installedAt": "2026-07-10T05:13:48.518Z",
-      "skillFolderHash": "ea30ee454ba264543dbe40737973b1a5afb9f0e6",
-      "skillPath": "skills/engineering/domain-modeling/SKILL.md",
-      "source": "mattpocock/skills",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/mattpocock/skills.git",
-      "updatedAt": "2026-10-06T19:31:52.457Z"
-    },
-    "grill-with-docs": {
-      "installedAt": "2026-07-10T05:13:48.518Z",
-      "skillFolderHash": "eedaf2562c83155115e9c649fa3ecaac2e10e81d",
-      "skillPath": "skills/engineering/grill-with-docs/SKILL.md",
-      "source": "mattpocock/skills",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/mattpocock/skills.git",
-      "updatedAt": "2026-08-23T11:01:55.749Z"
-    },
-    "improve-codebase-architecture": {
-      "commit": "abeeaf95660ba9e8b7c753eb38f441ca707a8823",
-      "installedAt": "2026-07-10T05:13:48.521Z",
-      "skillFolderHash": "587147dd230da299cc5e84971cb0a33f6676f8a6",
-      "skillPath": "skills/engineering/improve-codebase-architecture/SKILL.md",
-      "source": "mattpocock/skills",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/mattpocock/skills.git",
-      "updatedAt": "2026-11-22T10:54:29.449Z"
-    },
     "modern-web-guidance": {
       "commit": "583b65a74d801452949eee62242c1e432b804b1e",
       "installedAt": "2026-11-30T14:52:40.330Z",
@@ -66,15 +38,6 @@
       "sourceType": "github",
       "sourceUrl": "https://github.com/GoogleChrome/modern-web-guidance.git",
       "updatedAt": "2026-12-13T23:05:37.358Z"
-    },
-    "prototype": {
-      "installedAt": "2026-07-10T05:13:48.522Z",
-      "skillFolderHash": "e41d92e171f074a2b6887d8f6faca4a15c83d1ca",
-      "skillPath": "skills/engineering/prototype/SKILL.md",
-      "source": "mattpocock/skills",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/mattpocock/skills.git",
-      "updatedAt": "2026-08-23T11:01:59.795Z"
     },
     "research": {
       "commit": "abeeaf95660ba9e8b7c753eb38f441ca707a8823",

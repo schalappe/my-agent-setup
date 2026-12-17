@@ -2,6 +2,7 @@
 name: skill-creator
 license: Apache-2.0 (LICENSE.txt), modified from anthropics/skills (see NOTICE)
 description: "Use when the user wants a skill (a SKILL.md folder) built, changed, or tested, even without naming skill-creator: turn what we just did in this chat into a skill, draft or edit one, fix a skill that fires too often or too rarely by tuning its description, or run trigger evals and benchmarks on it. Not for AGENTS.md edits or Pi extensions."
+disable-model-invocation: true
 ---
 
 # Skill Creator

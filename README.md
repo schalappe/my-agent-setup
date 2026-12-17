@@ -5,7 +5,7 @@ My shared configuration for coding agents. It keeps my working preferences, reus
 ## What's here
 
 - `AGENTS.md` contains the global instructions I use across projects.
-- `skills/` contains reusable workflows for tasks such as debugging, code review, research, and writing ADRs.
+- `skills/` contains reusable workflows for tasks such as debugging, code review, and research.
 - `commands/` contains small agent commands.
 - `bin/` contains command wrappers, symlinked into `~/.local/bin` (`gh` refuses a kari-banking issue without a milestone and a parent).
 - `.skill-lock.json` records installed skill sources and versions.
