@@ -158,6 +158,9 @@ const SURFACES = ["browser", "api", "cli"];
 const SLICE_LINES = 2000;
 // The brief line of a round whose diff changes UI files: the rule verifyResult enforces, said before the run.
 const UI_BRIEF_LINE = 'UI files changed: at least one passing scenario with surface "browser" is required.';
+// Maximum live scenarios on a full verification before gate.ts verify warns; live exercises prove wiring, not IT matrices.
+export const MAX_LIVE_SCENARIOS = 5;
+const LIVE_SCENARIOS_BRIEF_LINE = `Live scenarios: keep to 2–${MAX_LIVE_SCENARIOS} concrete end-to-end wiring checks (hard cap: ${MAX_LIVE_SCENARIOS}); do not duplicate matrices already covered by automated IT/PostgreSQL tests.`;
 // Green rounds in a row with a critical/major finding in one file before the loop stalls on that file.
 const HOTSPOT_ROUNDS = 2;
 // Hand-written diff growth from the baseline round (first round, or first round after resume) that stalls the loop.
@@ -501,6 +504,13 @@ function verifyResult({ checks, scenarios, mode }: Verify, ui: boolean, known: s
   if (ui && mode !== "fast" && !scenarios.some((scenario) => scenario.surface === "browser" && scenario.result === "pass"))
     return { result: "blocked", reason: "the diff changes UI files but no passing scenario has surface \"browser\"" };
   return { result: "green", known };
+}
+
+export function liveScenarioWarning(verify: Pick<Verify, "mode" | "scenarios">): string | undefined {
+  if (verify.mode === "fast") return undefined;
+  const count = verify.scenarios.length;
+  if (count <= MAX_LIVE_SCENARIOS) return undefined;
+  return `warning: ${count} live scenarios recorded (cap is ${MAX_LIVE_SCENARIOS}); keep live scenarios to 2–${MAX_LIVE_SCENARIOS} wiring checks and move matrix cases to automated tests`;
 }
 
 async function stateDir(): Promise<string> {
@@ -1085,6 +1095,7 @@ async function brief(round: number, fast = false): Promise<{ text: string; judge
   ];
   if (fast)
     text.push(`Mode: fast — write \`"mode": "fast"\` in verify-${round}.json. Run only the assigned fast checks (compile, static checks, focused unit tests); skip heavy integration/E2E suites and live stack scenarios (those run once after reviews converge).`);
+  else text.push(LIVE_SCENARIOS_BRIEF_LINE);
   if (existsSync(`${roundDir}/base`))
     text.push(`Base: ${(await Bun.file(`${roundDir}/base`).text()).trim()} (the merge-base), for the base run of a check that fails after its rerun.`);
   const diff = await roundNumstat(dir, String(round), current);
@@ -1674,7 +1685,10 @@ if (import.meta.main) {
       process.exit(0);
     }
     if (command === "verify") {
-      console.log(describeOutcome(await readVerify(await stateDir(), roundArg(args[0], "verify <round number>"))));
+      const outcome = await readVerify(await stateDir(), roundArg(args[0], "verify <round number>"));
+      const warning = liveScenarioWarning(outcome.verify);
+      if (warning) console.error(warning);
+      console.log(describeOutcome(outcome));
       process.exit(0);
     }
     if (command === "attempt") {

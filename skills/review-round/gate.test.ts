@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { baseRunRan, buildReviewPrompt, convergedRound, describeDiff, diffBloat, diffSize, extractFailedTests, FINDING_RULES, failuresCoveredByBase, type Finding, formatReviewGuide, hotspots, judgeBatches, bundleParts, pairKey, patchParts, postResumeDivergence, RE_REVIEW_TASK, readReviewGuide, reviewTask, repeatsEarlier, resumedAfter, skillChecklist, verificationChecklist } from "./gate";
+import { baseRunRan, buildReviewPrompt, convergedRound, describeDiff, diffBloat, diffSize, extractFailedTests, FINDING_RULES, failuresCoveredByBase, type Finding, formatReviewGuide, hotspots, judgeBatches, bundleParts, liveScenarioWarning, MAX_LIVE_SCENARIOS, pairKey, patchParts, postResumeDivergence, RE_REVIEW_TASK, readReviewGuide, reviewTask, repeatsEarlier, resumedAfter, skillChecklist, verificationChecklist } from "./gate";
 
 test("diffSize counts hand-written lines and skips generated and binary files", () => {
   const numstat = "10\t2\tsrc/a.ts\n300\t280\tbun.lock\n-\t-\tlogo.png\n5\t0\tdocs/with\ttab.md\n";
@@ -975,4 +975,13 @@ test("extractFailedTests keys Playwright list failures without line numbers and 
   expect(extractFailedTests(pr)).toEqual(new Set(["e2e/uat/products.uat.ts › KARI-255 verifies the sheet"]));
   const base = "  ✘  1 e2e/uat/products.uat.ts:221:1 › KARI-255 verifies the sheet (3.6s)\n";
   expect(failuresCoveredByBase(pr, base).covered).toBe(true);
+});
+
+test("liveScenarioWarning flags full verifications above MAX_LIVE_SCENARIOS and skips fast mode", () => {
+  const mk = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `s${i}`, result: "pass" as const }));
+  expect(liveScenarioWarning({ mode: "full", scenarios: mk(MAX_LIVE_SCENARIOS) })).toBeUndefined();
+  expect(liveScenarioWarning({ mode: "fast", scenarios: mk(MAX_LIVE_SCENARIOS + 3) })).toBeUndefined();
+  const warn = liveScenarioWarning({ mode: "full", scenarios: mk(24) });
+  expect(warn).toContain("24 live scenarios");
+  expect(warn).toContain(`cap is ${MAX_LIVE_SCENARIOS}`);
 });

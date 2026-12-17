@@ -60,10 +60,10 @@ tree=$(bun $gate tree)
 Two modes keep review iterations fast while requiring full proof before convergence:
 
 - **Fast mode (default during review/fix rounds, until `gate` prints `review loop: reviews clean; run full verification next`)**: run `bun $gate brief $N --fast > "$p/verify.brief"`. Assign only fast checks (compile, static checks/linters/formatters on touched modules, focused unit tests, frontend `typecheck`/`lint`/`bun test`)—no heavy integration/Cargo/Cucumber suites and no live stack launch. The verifier writes `"mode": "fast"` in `verify-$N.json`. `gate.ts` never converges on a `fast` verification.
-- **Full mode (once reviews are clean, or when reusing a full `verify-0.json` on an unchanged tree)**: run `bun $gate brief $N > "$p/verify.brief"`. Green requires both full repo checks (`gates.sh`, `postgresTest`, domain Cucumber, etc.) and a live exercise (tests alone are not proof).
+- **Full mode (once reviews are clean, or when reusing a full `verify-0.json` on an unchanged tree)**: run `bun $gate brief $N > "$p/verify.brief"`. Green requires both full repo checks (`gates.sh`, `postgresTest`, domain Cucumber, etc.) and a live exercise (tests alone are not proof). On a multi-ticket stack merged top-down, run full verification once on the assembled top layer after lower layers have converged in `fast` mode, rather than repeating full verification on every intermediate layer.
 
 1. **Checks**: find check commands from nearest `AGENTS.md`, package scripts, `Makefile`, `justfile`, or CI config (if none, live exercise alone decides). In fast mode, select only the fast static/unit subset; in full mode, select every required gate.
-2. **Live exercise** *(full mode only)*: write 2–5 concrete scenarios with expected observable outcomes:
+2. **Live exercise** *(full mode only)*: write **2–5 concrete scenarios (hard cap: 5)** with expected observable outcomes, focused strictly on real end-to-end wiring (DB/HTTP/UI); never duplicate acceptance matrices already covered by committed IT/PostgreSQL tests (`gate.ts verify` warns above 5):
    - **API/backend**: real service + real dev DB, real requests, assert responses and DB state.
    - **UI**: real browser via Playwright ([verifier.md](verifier.md)). Any hand-written UI file change requires ≥ 1 passing `surface: "browser"` scenario (`gate.ts brief` prints this requirement).
    - **CLI/library**: real command or throwaway script on the changed path.
