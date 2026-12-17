@@ -340,12 +340,13 @@ function gateRepo() {
       const reads = paths.map((path) => `${roundDir}/patches/${path.replaceAll("/", "__")}.patch`);
       const findings = reviews.map(({ severity, title }) => ({ severity, file: "a.py", line: 1, title, why: `${title} breaks`, fix: "fix it", trigger: "any input", pre_existing: false }));
       const trace = [
-        ...reads.flatMap((file, i) => [
-          { type: "tool_execution_start", toolCallId: `r${i}`, toolName: "read", args: { path: file } },
-          { type: "tool_execution_end", toolCallId: `r${i}`, toolName: "read", isError: false, result: { content: [{ type: "text", text: readFileSync(file, "utf8") }] } },
-        ]),
-        { type: "message_end", message: { role: "assistant", content: [{ type: "text", text: JSON.stringify({ findings }) }], stopReason: "stop" } },
-        { type: "agent_settled", aborted: false },
+        { type: "thread.started", thread_id: `t${n}` },
+        ...reads.map((file, i) => ({
+          type: "item.completed",
+          item: { id: `c${i}`, type: "command_execution", command: `cat ${file}`, aggregated_output: readFileSync(file, "utf8"), exit_code: 0 },
+        })),
+        { type: "item.completed", item: { id: "a1", type: "agent_message", text: JSON.stringify({ findings }) } },
+        { type: "turn.completed" },
       ];
       writeFileSync(`${roundDir}/review-${name}.jsonl`, trace.map((event) => JSON.stringify(event)).join("\n"));
     }
@@ -600,25 +601,20 @@ test("slice puts a non-empty decisions.md into every prompt as recorded decision
   }
 }, 60_000);
 
-// A headless Pi trace that runs each bash command (exit 0) and answers with no finding. A command is a string, whose
+// A headless Codex trace that runs each bash command (exit 0) and answers with no finding. A command is a string, whose
 // output is cut as a long output is, or a [command, output] pair.
-const piReview = (...commands: (string | [string, string])[]) =>
+const codexReview = (...commands: (string | [string, string])[]) =>
   [
-    ...commands.flatMap((entry, i) => {
+    JSON.stringify({ type: "thread.started", thread_id: "t1" }),
+    ...commands.map((entry, i) => {
       const [command, output] = typeof entry === "string" ? [entry, "…"] : entry;
-      return [
-        JSON.stringify({ type: "tool_execution_start", toolCallId: `c${i}`, toolName: "bash", args: { command } }),
-        JSON.stringify({
-          type: "tool_execution_end",
-          toolCallId: `c${i}`,
-          toolName: "bash",
-          isError: false,
-          result: { content: [{ type: "text", text: output }], structuredContent: { output, exit_code: 0 } },
-        }),
-      ];
+      return JSON.stringify({
+        type: "item.completed",
+        item: { id: `c${i}`, type: "command_execution", command, aggregated_output: output, exit_code: 0 },
+      });
     }),
-    JSON.stringify({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: '{"findings": []}' }], stopReason: "stop" } }),
-    JSON.stringify({ type: "agent_settled", aborted: false }),
+    JSON.stringify({ type: "item.completed", item: { id: "a1", type: "agent_message", text: '{"findings": []}' } }),
+    JSON.stringify({ type: "turn.completed" }),
   ].join("\n");
 
 test("one whole cat of slice-A.patch shows every file of the slice; a partial, empty, or truncated print does not", () => {
@@ -637,7 +633,7 @@ test("one whole cat of slice-A.patch shows every file of the slice; a partial, e
     expect(readFileSync(`${roundDir}/review-A.prompt`, "utf8")).toContain(`<slice>\nbundle: ${roundDir}/slice-A.patch`);
 
     const catBundle: [string, string] = [`cat ${roundDir}/slice-A.patch`, bundle];
-    writeFileSync(`${roundDir}/review-A.jsonl`, piReview([`cat ${roundDir}/patches/a.py.patch`, readFileSync(`${roundDir}/patches/a.py.patch`, "utf8")]));
+    writeFileSync(`${roundDir}/review-A.jsonl`, codexReview([`cat ${roundDir}/patches/a.py.patch`, readFileSync(`${roundDir}/patches/a.py.patch`, "utf8")]));
     const partial = gate("reviewed", "1");
     expect(partial.exit).toBe(1);
     expect(partial.out).toContain("A: not reviewed, 1/2 files opened");
@@ -653,22 +649,22 @@ test("one whole cat of slice-A.patch shows every file of the slice; a partial, e
       [`true || cat ${roundDir}/slice-A.patch`, ""],
       [`cat ${roundDir}/slice-A.patch`, truncated],
     ] as [string, string][]) {
-      writeFileSync(`${roundDir}/review-A.jsonl`, piReview(command));
+      writeFileSync(`${roundDir}/review-A.jsonl`, codexReview(command));
       expect(gate("reviewed", "1")).toMatchObject({ exit: 1 });
     }
-    writeFileSync(`${roundDir}/review-A.jsonl`, piReview(catBundle));
+    writeFileSync(`${roundDir}/review-A.jsonl`, codexReview(catBundle));
     expect(gate("reviewed", "1")).toMatchObject({ exit: 0 });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 }, 60_000);
 
-// A T3 activity dump of a Pi reviewer: one `read` call per [path, output], then a clean answer.
-const t3PiReview = (...reads: [string, string][]) =>
+// A T3 activity dump of a Codex reviewer: one `command_execution` call per [path, output], then a clean answer.
+const t3CodexReview = (...reads: [string, string][]) =>
   JSON.stringify({
-    thread: { providerInstanceId: "pi", status: "completed" },
+    thread: { providerInstanceId: "codex", status: "completed" },
     items: [
-      ...reads.map(([path, output], i) => ({ position: i + 1, type: "dynamic_tool", status: "completed", text: JSON.stringify({ toolName: "read", input: { path }, output }) })),
+      ...reads.map(([path, output], i) => ({ position: i + 1, type: "command_execution", status: "completed", text: `$ cat ${path}\n${output}` })),
       { position: reads.length + 1, type: "assistant_message", status: "completed", text: '{"findings": []}' },
     ],
   });
@@ -706,9 +702,9 @@ test("a slice too long for one read is listed as bundle parts of whole patches, 
     expect(prompt).toContain(`<slice>\nbundle part 1/2: ${roundDir}/slice-A.bundle-1.patch`);
     expect(prompt).toContain(`bundle part 2/2: ${roundDir}/slice-A.bundle-2.patch`);
     const part = (i: number): [string, string] => [`cat ${roundDir}/slice-A.bundle-${i}.patch`, readFileSync(`${roundDir}/slice-A.bundle-${i}.patch`, "utf8")];
-    writeFileSync(`${roundDir}/review-A.jsonl`, piReview(part(1)));
+    writeFileSync(`${roundDir}/review-A.jsonl`, codexReview(part(1)));
     expect(gate("reviewed", "1").out).toContain("A: not reviewed, 1/2 files opened");
-    writeFileSync(`${roundDir}/review-A.jsonl`, piReview(part(1), part(2)));
+    writeFileSync(`${roundDir}/review-A.jsonl`, codexReview(part(1), part(2)));
     expect(gate("reviewed", "1")).toMatchObject({ exit: 0, out: expect.stringContaining("A: 0 finding(s), 2/2 files opened") });
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -729,7 +725,7 @@ test("a patch too long for one read is listed as parts, and counts only when eve
     for (const part of parts) expect(prompt).toContain(part);
     expect(prompt).not.toContain(`${roundDir}/patches/big.py.patch\n`);
     const read = (files: string[]) =>
-      t3PiReview(...files.map((file): [string, string] => [file, readFileSync(file, "utf8")]));
+      t3CodexReview(...files.map((file): [string, string] => [file, readFileSync(file, "utf8")]));
 
     writeFileSync(`${roundDir}/review-A.jsonl`, read(parts.slice(0, 2)));
     const out = gate("reviewed", "1");
@@ -742,7 +738,7 @@ test("a patch too long for one read is listed as parts, and counts only when eve
   }
 }, 60_000);
 
-test("a T3 Pi reviewer is reviewed by a whole read of each patch, never by a truncated read of the bundle", () => {
+test("a T3 Codex reviewer is reviewed by a whole read of each patch, never by a truncated read of the bundle", () => {
   const { root, repo, dir, git, gate, mustGate, verified } = gateRepo();
   try {
     writeFileSync(`${repo}/a.py`, "x = 1\n");
@@ -756,11 +752,11 @@ test("a T3 Pi reviewer is reviewed by a whole read of each patch, never by a tru
     const bundle = readFileSync(`${roundDir}/slice-A.patch`, "utf8");
     const patch = (name: string): [string, string] => [`${roundDir}/patches/${name}.patch`, readFileSync(`${roundDir}/patches/${name}.patch`, "utf8")];
 
-    writeFileSync(`${roundDir}/review-A.jsonl`, t3PiReview([`${roundDir}/slice-A.patch`, `${bundle}\n[9 more lines in file. Use offset=3 to continue.]`]));
+    writeFileSync(`${roundDir}/review-A.jsonl`, t3CodexReview([`${roundDir}/slice-A.patch`, `${bundle.slice(0, bundle.indexOf("=== PATCH: b.py ==="))}\n…`]));
     const out = gate("reviewed", "1");
     expect(out.exit).toBe(1);
-    expect(out.out).toContain("A: not reviewed, 0/2 files opened");
-    writeFileSync(`${roundDir}/review-A.jsonl`, t3PiReview(patch("a.py"), patch("b.py")));
+    expect(out.out).toContain("A: not reviewed, 1/2 files opened");
+    writeFileSync(`${roundDir}/review-A.jsonl`, t3CodexReview(patch("a.py"), patch("b.py")));
     expect(gate("reviewed", "1")).toMatchObject({ exit: 0, out: expect.stringContaining("A: 0 finding(s), 2/2 files opened") });
   } finally {
     rmSync(root, { recursive: true, force: true });

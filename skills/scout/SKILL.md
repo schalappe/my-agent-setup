@@ -14,7 +14,7 @@ Scout is the only path to `ready-for-agent`. It takes any open ticket, whatever 
 
 Read the repo's `docs/agents/issue-tracker.md` and `docs/agents/triage-labels.md` first. They win over this skill. If either doc is missing, tell the user to run `/setup-repo`.
 
-The cold read (step 4) runs on GPT-6.3 Astra (`medium`) through the Astra route in [model roles](../review-round/harness.md#model-roles). Check the route before step 1 via `orchestrator_capabilities` under T3 Code. If it is unavailable, stop and tell the user.
+The cold read (step 4) runs on GPT-6.2 Sol (`medium`) through the Sol route in [model roles](../review-round/harness.md#model-roles). Check the route before step 1 via `orchestrator_capabilities` under T3 Code, or `bun ~/.agents/skills/review-round/peer.ts --check` outside T3. If it is unavailable, stop and tell the user.
 
 **Wave cap:** scout at most **5 tickets per session**. If more are requested, split into domain-cohesive waves of 3–5 and tell the user which wave runs first.
 
@@ -41,7 +41,7 @@ When the fog is too thick for one ticket (the destination itself is undecided, o
    This writes `$d/issue-<n>.md`, `$d/open-prs.json`, `$d/summary.json`, and `$d/snapshot.json`. Treat earlier scout or triage notes as established. If any target prints `HAS_READY_LABEL`, swap `ready-for-agent` for `needs-triage` now and tell the user so no agent picks it up during scouting (only tracker write before step 6). If any target prints `EDITED_<n>m_AGO`, flag it before duplicating work.
 
 2. **Map the fog & draft in parallel.** Work through the [5 mandatory code proofs](#5-mandatory-code-proofs) and [fog checklist](#fog-checklist) against the current code, `$d/open-prs.json`, governing domain docs, and primary sources (local copies first, then web).
-   - **Parallel workers:** dispatch **one read-only worker per ticket** on Claude Sonnet 5.5 (never Opus) via `delegate_task` on the [Sonnet route](../review-round/harness.md#model-roles) (`thinking: "medium"`, `mode: "async"`). Keep each worker to one ticket (pair two tiny XS/S tickets only when they touch the exact same file; never stack two heavy tickets on one worker). For a single XS/S ticket, Main may map and draft directly in ≤ 10 targeted reads.
+   - **Parallel workers:** dispatch **one read-only worker per ticket** on Claude Sonnet 5.5 (never Opus) via the [Sonnet route](../review-round/harness.md#model-roles) (`effort: "medium"` — under T3 Code: `delegate_task` with `mode: "async"`; in Claude Code outside T3: `Agent` tool with `model: "sonnet"`, `effort: "medium"`; in Codex outside T3: `peer.ts --model claude-sonnet-5-5 --effort medium --access read`). Keep each worker to one ticket (pair two tiny XS/S tickets only when they touch the exact same file; never stack two heavy tickets on one worker). For a single XS/S ticket, Main may map and draft directly in ≤ 10 targeted reads.
    - **Worker deliverables:** brief each worker with `$d/issue-<n>.md`, `$d/open-prs.json`, the base commit, the governing docs, the 5 proofs + fog checklist, and the `agent-ready-issue` template. Each worker **writes `$d/draft-<n>.md` directly** ([Ticket body](#ticket-body)) and replies with a compact summary: proposed outcome, `OPEN DECISIONS` (≤ 5 lines), and `SURFACES TOUCHED`.
    - **Wave synchronization:** wait for every worker in the wave to finish before synthesizing—process the batch once instead of reacting on every individual wakeup. Re-check yourself every claim that changes an outcome (`fixed`, `duplicate`, `conflict`, `wontfix`).
    - Done when every ticket has `$d/draft-<n>.md` and every checklist item has an answer with its evidence label, or `n/a` with the reason.
@@ -56,10 +56,10 @@ When the fog is too thick for one ticket (the destination itself is undecided, o
      --draft <n>:$d/draft-<n>.md ... --write-prompts "$d" --base <commit>
    ```
    `--draft` automatically scans all open `ready-for-agent` tickets (`--all-ready`) for cross-session shared-surface conflicts, checks unwired prose blockers and back-references, and writes `$d/cold-read-<n>.prompt` for every draft. Fix any hard error before dispatching peers.
-   - **Dispatch:** launch fresh read-only GPT-6.3 Astra peers in parallel via `delegate_task` on the Astra route (`thinking: "medium"`, `mode: "async"`, follow `next`), each told to read `$d/cold-read-<n>.prompt` and work read-only in the repo. The peer sees only the prompt file and the repo—none of your notes or this conversation.
-   - **Reliability:** if a cold read fails or makes 0 tool calls (`t3_thread_read(view: "activity")`), rerun once with a fresh peer, then stop and tell the user—never treat a failed or zero-tool-call run as clean.
-   - **Single fix pass:** wait for all cold reads in the wave to complete, then fix all confirmed blockers across the drafts in one pass (or settle any newly discovered owner decision in step 3). Re-run a second cold read on GPT-6.3 Astra **only** if a ticket's contract changed fundamentally.
-   - **Cross-ticket pass (batch only):** run one combined read-only GPT-6.3 Astra (`medium`) pass only when multiple tickets in the wave are meant to land together and share surfaces, to catch contradicting contracts, broken intermediate states, and missing `blocked_by` edges.
+   - **Dispatch:** launch fresh read-only GPT-6.2 Sol peers in parallel on the [Sol route](../review-round/harness.md#model-roles) (under T3 Code: `delegate_task` with `reasoningEffort: "medium"`, `mode: "async"`, follow `next`; outside T3: `bun ~/.agents/skills/review-round/peer.ts --model gpt-6.2-sol --effort medium --access read --add-dir "$d" --trace "$d/cold-read-<n>.jsonl" < "$d/cold-read-<n>.prompt"`), each told to read `$d/cold-read-<n>.prompt` and work read-only in the repo. The peer sees only the prompt file and the repo—none of your notes or this conversation.
+   - **Reliability:** if a cold read fails or makes 0 tool calls (`t3_thread_read(view: "activity")` under T3, or `.tool_calls == 0` from `peer.ts`), rerun once with a fresh peer, then stop and tell the user—never treat a failed or zero-tool-call run as clean.
+   - **Single fix pass:** wait for all cold reads in the wave to complete, then fix all confirmed blockers across the drafts in one pass (or settle any newly discovered owner decision in step 3). Re-run a second cold read on GPT-6.2 Sol **only** if a ticket's contract changed fundamentally.
+   - **Cross-ticket pass (batch only):** run one combined read-only GPT-6.2 Sol (`medium`) pass only when multiple tickets in the wave are meant to land together and share surfaces, to catch contradicting contracts, broken intermediate states, and missing `blocked_by` edges.
 
 5. **Confirm or auto-apply.**
    - **Auto-apply (proceed straight to step 6)** when every ticket in the wave is `ready`, `blocked`, or `needs-info`, all step 3 decisions are settled, and step 4 is clean. GitHub edits are versioned and reversible, so no extra "go" round-trip is needed.
@@ -75,7 +75,7 @@ When the fog is too thick for one ticket (the destination itself is undecided, o
    2. Create any XL split child tickets and attach them to their parent.
    3. Wire native `blocked_by` edges.
    4. Set labels and close retired/duplicate/wontfix tickets last.
-   5. Post closing comments: outcome, what changed, decisions taken (with who took them), and which peer (`GPT-6.3 Astra`) cold-read this version at the base commit.
+   5. Post closing comments: outcome, what changed, decisions taken (with who took them), and which peer (`GPT-6.2 Sol`) cold-read this version at the base commit.
 
    On a tracker the repo doc declares as the business or reporter tracker, keep the reporter's text and post the result as a comment in that tracker's language instead.
 
@@ -122,7 +122,7 @@ Evidence labels, one per claim: **static** (read in code or docs), **mocked** (t
 
 ## Ticket body
 
-Call the Skill tool with `agent-ready-issue` and write its template in full: the durable contract. Keep every fact the reporter supplied (reproduction, screenshots, links). Then append:
+Read `agent-ready-issue` (via the `Skill` tool in Claude Code, or its `SKILL.md` directly) and write its template in full: the durable contract. Keep every fact the reporter supplied (reproduction, screenshots, links). Then append:
 
 ```markdown
 ## Decisions

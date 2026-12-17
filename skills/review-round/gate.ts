@@ -192,7 +192,7 @@ const OPEN_RULE = `Print every patch of <slice> in full, test files included, an
 
 // The one review pass: correctness, then the Power of Ten and hardening checklists, read from the Verification lists of
 // the power-of-ten and hardening skills, which govern the same code at build time, so they never drift. Security is
-// part of this pass, not a reviewer of its own: GPT-6.3 Astra given a security-only reviewer role answered without
+// part of this pass, not a reviewer of its own: a security-only reviewer role answered without
 // opening its files in 12 of 13 runs, and read them in every run once the same checklist sat in this prompt. Built by `slice` only, so a
 // broken power-of-ten file fails that command and no other.
 export function reviewTask(): string {
@@ -739,7 +739,7 @@ export function isFinding(value: unknown): value is ReviewFinding {
   );
 }
 
-// Judges one reviewer process from its trace, review-<name>.jsonl, written by peer.ts or dumped from a T3 Pi child (see
+// Judges one reviewer process from its trace, review-<name>.jsonl, written by peer.ts or dumped from a T3 child (see
 // trace.ts). A reviewer that answers without opening its files can return zero findings that look exactly like a
 // clean review, so a review counts only when the run finished, the trace shows every file of its slice seen whole (its
 // patch text returned by any tool call, or the patch or source file read whole), and it ends with a well-formed result.

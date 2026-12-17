@@ -1,23 +1,26 @@
 // Reads the trace of one peer run into the facts the skills act on: the files the agent opened, its final answer, how
-// many tool calls it made, and whether it failed. Every peer runs through Pi, so there are two formats:
-//   headless  `pi -p --mode json` (peer.ts): `tool_execution_start|end` events, `message_end` messages, a final
-//             `agent_settled`.
-//   t3        `t3_thread_read(view: "activity")` of a Pi child run via delegate_task: one JSON object, or JSONL with one
-//             page per line, each `{ thread, items }`. A shell command is a `command_execution` item whose first text
-//             line is the command and the rest its output; a `read` call is a `dynamic_tool` item whose text is JSON
-//             `{ toolName, input, output }` (readPiTool).
-// The gate counts a file as read only on proof that the model saw it whole: a whole-file read by Pi's `read` tool
+// many tool calls it made, and whether it failed. Supports native Codex and Claude Code traces, both headless and
+// through T3 Code:
+//   codex     `codex exec --json` (peer.ts): `item.completed` (`command_execution`, `agent_message`), `turn.completed|failed`.
+//   claude    `claude -p --output-format stream-json --verbose` (peer.ts): `assistant` (`tool_use`), `user` (`tool_result`),
+//             final `result`.
+//   t3        `t3_thread_read(view: "activity")` of a Codex or Claude child run via delegate_task: one JSON object, or
+//             JSONL with one page per line, each `{ thread, items }`. A shell command is a `command_execution` item whose
+//             first text line is the command and the rest its output.
+// The gate counts a file as read only on proof that the model saw it whole: a whole-file read by Claude's `Read` tool
 // (`opened`), or the file's whole text in what a tool call returned to the model (`printed`). The words of a shell
 // command prove nothing, since `head -1 x`, `true || cat x`, and `cat x > /dev/null` name a file without showing it.
 // Truncated output proves nothing either: it lacks the text the gate looks for, and a truncated read is not whole.
+
+export type Engine = "codex" | "claude";
 
 // One whole-file read: the path as written and what the read returned.
 type WholeRead = { path: string; output: string };
 
 export type Trace = {
-  // The paths read whole by the `read` tool, as written.
+  // The paths read whole by a file-read tool, as written.
   opened: string[];
-  // What each successful bash command and each whole read returned to the model: a file whose whole text appears in
+  // What each successful shell command and each whole read returned to the model: a file whose whole text appears in
   // one was printed, however the command named it (a glob, a loop, a pipe).
   printed: string[];
   text: string;
@@ -27,6 +30,8 @@ export type Trace = {
 };
 
 type Event = Record<string, unknown>;
+
+const T3_PROVIDERS = new Set(["codex", "claudeAgent"]);
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 const isString = (value: unknown): value is string => typeof value === "string";
@@ -57,7 +62,19 @@ export function parseJsonAnswer(text: string): unknown {
 
 export function readTrace(text: string): Trace {
   const pages = t3Pages(text);
-  return pages ? readT3(pages) : readHeadless(parseEvents(text));
+  if (pages) return readT3(pages);
+  const events = parseEvents(text);
+  return isCodexTrace(events) ? readCodex(events) : readClaude(events);
+}
+
+function isCodexTrace(events: Event[]): boolean {
+  return events.some((event) =>
+    event.type === "thread.started" ||
+    event.type === "item.completed" ||
+    event.type === "turn.completed" ||
+    event.type === "turn.failed" ||
+    event.type === "error",
+  );
 }
 
 type T3Page = { thread: Record<string, unknown>; items: unknown[] };
@@ -111,7 +128,7 @@ function readT3(pages: T3Page[]): Trace {
     const newline = text.indexOf("\n");
     evidence.command(newline === -1 ? "" : text.slice(newline + 1));
   }
-  for (const item of tools.filter((tool) => tool.status === "completed")) evidence.read(readPiTool(item.text as string));
+  for (const item of tools.filter((tool) => tool.status === "completed")) evidence.read(readT3Tool(item.text as string));
   const answer = items.findLast(
     (item) => item.type === "assistant_message" && item.status === "completed" && isString(item.text),
   );
@@ -121,32 +138,34 @@ function readT3(pages: T3Page[]): Trace {
     text,
     output: parseJsonAnswer(text),
     toolCalls: commands.length + tools.length,
-    // A dump from another provider is no Pi run: its evidence is not checked, so it never passes.
-    isError: pages[pages.length - 1].thread.status !== "completed" || pages.some((page) => page.thread.providerInstanceId !== "pi"),
+    // A dump from another provider (or an unfinished thread) never passes.
+    isError:
+      pages[pages.length - 1].thread.status !== "completed" ||
+      pages.some((page) => !isString(page.thread.providerInstanceId) || !T3_PROVIDERS.has(page.thread.providerInstanceId)),
   };
 }
 
-// A whole-file read by Pi's `read` tool from a T3 item text, or undefined. Any other tool (codemode, which may read
-// through tools.read) proves nothing.
-export function readPiTool(text: string): WholeRead | undefined {
+// A whole-file read by a T3 dynamic_tool (`Read` or `read`) item text, or undefined.
+function readT3Tool(text: string): WholeRead | undefined {
   let call: unknown;
   try {
     call = JSON.parse(text);
   } catch {
     return undefined; // a cut item text: no proof
   }
-  if (!isObject(call) || call.toolName !== "read" || call.isError === true) return undefined;
-  return piFullRead(call.input, call.output);
+  if (!isObject(call) || (call.toolName !== "Read" && call.toolName !== "read") || call.isError === true) return undefined;
+  return fullFileRead(call.input, call.output);
 }
 
-// The whole-file read behind a `read` call's input and output, or undefined. Whole means from the first line (offset
-// absent or 1) with no limit and no truncation notice: the tool cuts a long file with `Use offset=N to continue`, and
-// answers a first line over its byte limit with `[Line 1 is …, exceeds … limit. Use bash: …]` and no file text.
-function piFullRead(input: unknown, output: unknown): WholeRead | undefined {
-  if (!isObject(input) || !isString(input.path) || !isString(output)) return undefined;
+// The whole-file read behind a `Read` call's input and output, or undefined. Whole means from the first line (offset
+// absent or 1) with no limit and no truncation notice.
+function fullFileRead(input: unknown, output: unknown): WholeRead | undefined {
+  if (!isObject(input) || !isString(output)) return undefined;
+  const path = isString(input.file_path) ? input.file_path : isString(input.path) ? input.path : undefined;
+  if (!path) return undefined;
   if ((input.offset != null && input.offset !== 1) || input.limit != null) return undefined;
   if (/Use offset=\d+ to continue/.test(output) || /^\[Line \d+ is .*exceeds .* limit\. Use bash:/.test(output)) return undefined;
-  return { path: input.path, output };
+  return { path, output };
 }
 
 // The text blocks of a message or tool result, joined.
@@ -157,31 +176,57 @@ const textOf = (content: unknown): string =>
       ? content
       : "";
 
-// A `pi -p --mode json` run. A tool's arguments come with its start event and its result with its end event, matched
-// by toolCallId. A bash command counts when it exited 0. Its evidence is the text returned to the model
-// (result.content), never structuredContent.output, which can hold far more than the model saw. The run failed unless Pi settled without an abort and its last assistant message stopped normally.
-function readHeadless(events: Event[]): Trace {
-  const args = new Map<unknown, unknown>();
-  for (const event of events) if (event.type === "tool_execution_start") args.set(event.toolCallId, event.args);
+// A `codex exec --json` run. A command counts when it exited 0; its evidence is `aggregated_output`.
+// The run failed if `turn.failed` or `error` occurred, or if `turn.completed` never arrived.
+function readCodex(events: Event[]): Trace {
+  const items = events.flatMap((event) => (event.type === "item.completed" && isObject(event.item) ? [event.item] : []));
+  const commands = items.filter((item) => item.type === "command_execution");
   const evidence = new Evidence();
+  for (const item of commands) {
+    if (item.exit_code === 0 && isString(item.aggregated_output)) evidence.command(item.aggregated_output);
+  }
+  const answer = items.findLast((item) => item.type === "agent_message");
+  const failed = events.some((event) => event.type === "turn.failed" || event.type === "error") || !events.some((event) => event.type === "turn.completed");
+  const errorEvent = events.findLast((event) => event.type === "turn.failed" || event.type === "error");
+  const errorMessage =
+    isObject(errorEvent?.error) && isString(errorEvent.error.message)
+      ? errorEvent.error.message
+      : isString(errorEvent?.message)
+        ? errorEvent.message
+        : "";
+  const text = (isString(answer?.text) ? answer.text : "") || (failed ? errorMessage : "");
+  return { ...evidence, text, output: parseJsonAnswer(text), toolCalls: commands.length, isError: failed };
+}
+
+// A `claude -p --output-format stream-json --verbose` run. Tool calls arrive as `tool_use` blocks in `assistant`
+// events and their outputs as `tool_result` blocks in `user` events, matched by id.
+function readClaude(events: Event[]): Trace {
+  const calls = new Map<string, { name: string; input: unknown }>();
   for (const event of events) {
-    if (event.type !== "tool_execution_end" || event.isError === true || !isObject(event.result)) continue;
-    const input = args.get(event.toolCallId);
-    const structured = event.result.structuredContent;
-    const output = textOf(event.result.content);
-    if (event.toolName === "read") evidence.read(piFullRead(input, output));
-    else if (event.toolName === "bash") {
-      if (isObject(structured) && structured.exit_code !== undefined && structured.exit_code !== 0) continue;
-      evidence.command(output);
+    if (event.type !== "assistant" || !isObject(event.message) || !Array.isArray(event.message.content)) continue;
+    for (const block of event.message.content) {
+      if (isObject(block) && block.type === "tool_use" && isString(block.id) && isString(block.name)) {
+        calls.set(block.id, { name: block.name, input: block.input });
+      }
     }
   }
-  const answer = events.findLast(
-    (event) => event.type === "message_end" && isObject(event.message) && event.message.role === "assistant",
-  )?.message as Record<string, unknown> | undefined;
-  const settled = events.findLast((event) => event.type === "agent_settled");
-  const failed = !settled || settled.aborted === true || answer?.stopReason !== "stop";
-  const text = textOf(answer?.content) || (failed && isString(answer?.errorMessage) ? answer.errorMessage : "");
-  return { ...evidence, text, output: parseJsonAnswer(text), toolCalls: args.size, isError: failed };
+  const evidence = new Evidence();
+  for (const event of events) {
+    if (event.type !== "user" || !isObject(event.message) || !Array.isArray(event.message.content)) continue;
+    for (const block of event.message.content) {
+      if (!isObject(block) || block.type !== "tool_result" || block.is_error === true || !isString(block.tool_use_id)) continue;
+      const call = calls.get(block.tool_use_id);
+      if (!call) continue;
+      const output = textOf(block.content);
+      if (call.name === "Read") evidence.read(fullFileRead(call.input, output));
+      else if (call.name === "Bash") evidence.command(output);
+    }
+  }
+  const result = events.findLast((event) => event.type === "result");
+  const failed = !result || result.is_error === true || (isString(result.subtype) && result.subtype !== "success");
+  const text = isString(result?.result) ? result.result : "";
+  const output = result?.structured_output !== undefined ? result.structured_output : parseJsonAnswer(text);
+  return { ...evidence, text, output, toolCalls: calls.size, isError: failed };
 }
 
 // Whether a command printed `text` whole. An empty text proves nothing, since every output holds it.

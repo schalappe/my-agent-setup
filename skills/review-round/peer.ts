@@ -1,39 +1,32 @@
 #!/usr/bin/env bun
-// Runs one headless peer agent through Pi (`pi -p --mode json`), with Pi's own API login. The roles are fixed: Claude Opus 5.5 writes all code and fixes; GPT-6.3 Astra reviews code,
-// plans and tickets. GPT-6.2 Sol verifies and judges same-defect pairs. No peer runs above
-// medium: the Effort type is the cap. The peer never depends on which harness or session runs the skill.
+// Runs one headless peer agent through the native Codex or Claude Code CLI, using its own login.
+// The roles are fixed: Claude Opus 5.5 writes all code and fixes; GPT-6.2 Sol reviews code,
+// plans and tickets, verifies, and judges same-defect pairs. No peer runs above
+// medium: the Effort type is the cap.
 //
 //   bun peer.ts --check [--model MODEL]
-//       runs the peer once on a one-line prompt; prints `pi <model>` and exits 0, or says what failed and exits 1.
+//       runs the peer once on a one-line prompt; prints `<engine> <model>` and exits 0, or says what failed and exits 1.
 //   bun peer.ts --access read|shell|full --trace FILE [--model MODEL] [--effort LEVEL] [--schema FILE] [--add-dir DIR]... < prompt > answer.json
-//       one run from the current directory (defaults: openai-codex/gpt-6.3-astra, effort medium; MODEL is a Pi
-//       `provider/id`). FILE receives the raw JSONL trace (the evidence trace.ts and the review gate read). Stdout gets
-//       {model, is_error, result, structured_output, opened, tool_calls}.
-//
-// Access picks the tools Pi declares: read = read, grep, find, ls; shell = those plus bash (reviewers that run git);
-// full = read, bash, edit, write (the verifier: gates, Docker, and browsers). Pi has no sandbox, so this limits what
-// the peer is offered, not what a bash command can reach; --add-dir is accepted for the callers' symmetry but not
-// needed. The run loads no extensions, MCP servers, skills, prompt templates, or project-trusted resources, and keeps
-// no session. Pi enforces no schema: the schema goes into the prompt, and the caller validates the answer.
+//       one run from the current directory (defaults: gpt-6.2-sol, effort medium; `claude-*` runs through `claude -p`,
+//       all other models through `codex exec`). FILE receives the raw JSONL trace (the evidence trace.ts and the review
+//       gate read). Stdout gets {engine, model, is_error, result, structured_output, opened, tool_calls}.
 
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readTrace, type Trace } from "./trace";
+import { type Engine, readTrace, type Trace } from "./trace";
 
 export type Access = "read" | "shell" | "full";
 export type Effort = "low" | "medium";
 export type PeerOptions = { model?: string; effort?: Effort };
 
 export const EFFORTS: readonly Effort[] = ["low", "medium"];
-export const REVIEW_PEER = { model: "openai-codex/gpt-6.3-astra", effort: "medium" as Effort };
-export const SAME_DEFECT_PEER = { model: "openai-codex/gpt-6.2-sol", effort: "medium" as Effort };
+export const REVIEW_PEER = { model: "gpt-6.2-sol", effort: "medium" as Effort };
+export const SAME_DEFECT_PEER = { model: "gpt-6.2-sol", effort: "medium" as Effort };
 
-const TOOLS: Record<Access, string> = {
-  read: "read,grep,find,ls",
-  shell: "read,grep,find,ls,bash",
-  full: "read,bash,edit,write",
-};
+export function engineForModel(model: string): Engine {
+  return /^(claude-|opus$|sonnet$|haiku$)/.test(model) ? "claude" : "codex";
+}
 
 type Options = { check: boolean; access?: Access; trace?: string; model: string; effort: Effort; schema?: string; addDirs: string[] };
 
@@ -63,21 +56,29 @@ function parseArgs(argv: string[]): Options {
   return options;
 }
 
-function command(access: Access, model: string, effort: Effort): string[] {
+async function command(access: Access, model: string, effort: Effort, schemaPath?: string, addDirs: string[] = []): Promise<string[]> {
+  if (engineForModel(model) === "claude") {
+    const schema = schemaPath ? await readFile(schemaPath, "utf8") : undefined;
+    return [
+      "claude", "-p", "--model", model, "--effort", effort,
+      "--output-format", "stream-json", "--verbose", "--no-session-persistence",
+      ...(access === "read"
+        ? ["--permission-mode", "plan", "--tools", "Read,Grep,Glob"]
+        : access === "shell"
+          ? ["--dangerously-skip-permissions", "--tools", "Read,Grep,Glob,Bash"]
+          : ["--dangerously-skip-permissions"]),
+      ...addDirs.flatMap((dir) => ["--add-dir", dir]),
+      ...(schema ? ["--json-schema", schema] : []),
+    ];
+  }
   return [
-    "pi", "-p", "--mode", "json", "--model", model, "--thinking", effort, "--tools", TOOLS[access],
-    "--no-session", "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-approve",
+    "codex", "exec", "-m", model, "-c", `model_reasoning_effort="${effort}"`,
+    "--json", "--ephemeral", "--skip-git-repo-check",
+    ...(access === "read" ? ["-s", "read-only"] : ["--dangerously-bypass-approvals-and-sandbox"]),
+    ...addDirs.flatMap((dir) => ["--add-dir", dir]),
+    ...(schemaPath ? ["--output-schema", schemaPath] : []),
+    "-",
   ];
-}
-
-// Pi has no structured-output option, so the schema rides in the prompt; parseJsonAnswer reads the reply.
-async function withSchema(prompt: string, schemaPath?: string): Promise<string> {
-  if (!schemaPath) return prompt;
-  const schema = await readFile(schemaPath, "utf8");
-  return `${prompt}
-
-Reply with one JSON value that matches this JSON Schema and nothing else:
-${schema}`;
 }
 
 // One run from cwd (default: the current directory); the raw trace goes to traceFile.
@@ -88,15 +89,16 @@ export async function runPeer(
   schemaPath?: string,
   cwd?: string,
   peer: PeerOptions = {},
+  addDirs: string[] = [],
 ): Promise<{ exit: number; trace: Trace }> {
   const model = peer.model ?? REVIEW_PEER.model;
   const effort = peer.effort ?? REVIEW_PEER.effort;
   // A Bun.file stdout writes from the start without truncating, so a rerun would leave the tail of the previous
   // run's trace behind, and its reads and answer would count as this run's.
   await rm(traceFile, { force: true });
-  const child = Bun.spawn(command(access, model, effort), {
+  const child = Bun.spawn(await command(access, model, effort, schemaPath, addDirs), {
     cwd,
-    stdin: new Blob([await withSchema(prompt, schemaPath)]),
+    stdin: new Blob([prompt]),
     stdout: Bun.file(traceFile),
     stderr: "inherit",
   });
@@ -104,16 +106,18 @@ export async function runPeer(
   return { exit, trace: readTrace(await Bun.file(traceFile).text()) };
 }
 
-// A real one-line run through the same launch path as a review: `pi auth` can report a login whose token no longer
-// refreshes, and a missing model or provider shows only when it runs.
+// A real one-line run through the same launch path as a review: a CLI's status command can report a login whose token
+// no longer refreshes, and a sandboxed Codex thread blocks the peer's network only when it runs.
 async function check(model: string): Promise<void> {
+  const engine = engineForModel(model);
   const dir = await mkdtemp(join(tmpdir(), "peer-check-"));
   try {
     const { exit, trace } = await runPeer("read", "Reply with the word ok.", join(dir, "trace.jsonl"), undefined, undefined, { model, effort: "low" });
     if (exit !== 0 || trace.isError) {
-      throw new Error(`pi ${model} failed its check run (exit ${exit}): ${trace.text || "no answer"}`);
+      const sandbox = engine === "codex" && process.env.CODEX_SANDBOX ? "; this Codex thread runs in a sandbox: run it in full access" : "";
+      throw new Error(`${engine} ${model} failed its check run (exit ${exit}): ${trace.text || "no answer"}${sandbox}`);
     }
-    console.log(`pi ${model}`);
+    console.log(`${engine} ${model}`);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -128,9 +132,10 @@ if (import.meta.main) {
       const { exit, trace } = await runPeer(options.access!, prompt, options.trace!, options.schema, undefined, {
         model: options.model,
         effort: options.effort,
-      });
+      }, options.addDirs);
       console.log(
         JSON.stringify({
+          engine: engineForModel(options.model),
           model: options.model,
           is_error: trace.isError || exit !== 0,
           result: trace.text,
