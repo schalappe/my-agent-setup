@@ -99,8 +99,8 @@ Before any same-round rerun, archive with `bun $gate attempt $N` and regenerate 
 ### Verifier
 
 Used in `full` mode only (never in `fast` mode, where `gate.ts verify-fast` runs deterministically). Run GPT-6.2 Sol (`reasoningEffort: "medium"`) with `$p/verify.brief` to execute the 2–5 live scenarios and write `verify-$N.json` using the conductor's already-finished `round-$N/exec/*.json` records:
-- **Under T3 Code**: `delegate_task` on the [Sol route](harness.md#model-roles) (`reasoningEffort: "medium"`, `mode: "async"`, follow `next`), explicitly stating it is authorized by the user via `/implement` or `/review-round` to verify our own app on a local disposable stack. Instruct it to read `~/.agents/skills/review-round/verifier.md` and `$p/verify.brief` (absolute paths), work only in `$wt`, reuse finished `round-$N/exec/*.json` records without re-running them, write `verify-$N.json`, and not open `review-round/SKILL.md` or unlisted skills.
-- **Outside T3 Code**:
+- **When scenarios need T3 `preview_*` tools under T3 Code**: `delegate_task` on the [Sol route](harness.md#model-roles) (`reasoningEffort: "medium"`, `mode: "async"`, follow `next`), explicitly stating it is authorized by the user via `/implement` or `/review-round` to verify our own app on a local disposable stack. Instruct it to read `~/.agents/skills/review-round/verifier.md` and `$p/verify.brief` (absolute paths), work only in `$wt`, reuse finished `round-$N/exec/*.json` records without re-running them, write `verify-$N.json`, and not open `review-round/SKILL.md` or unlisted skills.
+- **Otherwise (API/CLI scenarios, or outside T3 Code)**:
   ```bash
   cd "$wt"
   cat ~/.agents/skills/review-round/verifier.md "$p/verify.brief" \
@@ -118,7 +118,7 @@ Run `slices=$(bun $gate slice $N)`. On the first reviewed round, it writes one f
 
 Write each slice's model and effort per [harness.md](harness.md#model-roles) to `$p/route`, one `<slice> gpt-6.2-sol medium` line per name in `$slices`.
 
-Run up to 8 reviewer peers in parallel (fresh context, read-only), then `bun $gate reviewed $N`. Prefer headless `peer.ts` everywhere (including under T3 Code): it writes traces directly to disk with zero tokens in conductor context and no MCP cold-start overhead:
+Run up to 8 reviewer peers in parallel (fresh context, read-only), then `bun $gate reviewed $N`. Always run headless `peer.ts` (including under T3 Code—never `delegate_task` unless `peer.ts` cannot run): it writes traces directly to disk with zero tokens in conductor context and zero MCP cold-start overhead:
 ```bash
 cd "$wt"
 i=0
@@ -138,7 +138,7 @@ Fallback under T3 Code (only when `peer.ts` cannot run): `delegate_task` per sli
 
 Fix `critical` and `major` findings where `pre_existing` is false; the fixer may also fold in cheap, local `minor` findings in files it already edits (remaining `minor` and `nit` findings go to the human summary in [hand over](handover.md), with no extra round). Append `pre_existing: true` findings to `$dir/pre-existing.md` (deduped by file + title).
 
-Dispatch one Opus subagent (medium) with `$wt`, the PR body, merged critical/major findings, and their patch paths:
+Run one Opus fixer (`medium`) via headless `peer.ts` (`cd "$wt" && bun $peer --model claude-opus-5-5 --effort medium --access full --trace "$p/fix.jsonl" < "$p/fix.prompt" 2> "$p/fix.log" > "$p/fix.out.json"`, never `delegate_task`) with `$wt`, the PR body, merged critical/major findings, and their patch paths:
 - Pattern findings: grep and fix every instance in the repo.
 - Defects in unasked-for robustness (locks, retries, caches): prefer deleting that code over hardening it.
 - Reject a finding only with a one-sentence reason (wrong, outside diff, contradicts intent, unreachable/hypothetical, preference). For an unsettled product/business rule or a finding contradicting an explicit ticket rule, settle it on the **first** round it appears: either reject with `decision:` (question, recommendation, evidence) so later reviewers see it in `<recorded_decisions>` instead of repeating it, or, when the ticket rule itself is insecure, replace the rule once and record that deviation in `$dir/decisions.md` rather than patching around it across rounds. Do not commit.

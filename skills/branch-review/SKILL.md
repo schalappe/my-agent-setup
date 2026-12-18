@@ -32,17 +32,16 @@ Write `standards.prompt`, `spec.prompt`, and `correctness.prompt` in `d=$(mktemp
 - **Spec**: spec path/contents. Ask for missing/partial requirements, scope creep, and wrong implementations, quoting the spec line.
 - **Correctness**: spec path/contents (when present). Ask to check callers outside the diff (`git grep`), UI/read states (loading, empty, error, refused, forbidden), write failure paths (validation, partial success, retry, concurrency), and dependency-bump changelogs/lockfiles on realistic production paths. Run condition-inversion mutations in a throwaway worktree of `HEAD` (removing it after) only when explicitly requested or when the diff alters critical financial/auth state-machine invariants. Zero findings is valid.
 
-Dispatch in parallel ([harness.md](../review-round/harness.md#harness-operations)):
-- **Under T3 Code**: `delegate_task` (`mode: "async"`) per axis on the Sol route (`reasoningEffort: "medium"`), reading `$d/<axis>.prompt` from repo root without editing tracked files. If an axis fails or `t3_thread_read(view: "activity")` shows 0 tool calls, rerun once then report failed.
-- **Outside T3 Code**:
-  ```bash
-  for axis in standards spec correctness; do
-    bun ~/.agents/skills/review-round/peer.ts --model gpt-6.2-sol --effort medium --access shell --add-dir "$d" --trace "$d/$axis.jsonl" \
-      < "$d/$axis.prompt" 2> "$d/$axis.log" > "$d/$axis.json" &
-  done
-  wait
-  ```
-  Read `jq -r .result "$d/<axis>.json"` and print `.tool_calls` + `.opened`. Rerun once if missing, `.is_error`, or `.tool_calls == 0`, then report failed. Never write an axis's report yourself.
+Dispatch in parallel via headless `peer.ts` everywhere, including under T3 Code ([harness.md](../review-round/harness.md#harness-operations)):
+```bash
+for axis in standards spec correctness; do
+  bun ~/.agents/skills/review-round/peer.ts --model gpt-6.2-sol --effort medium --access shell --add-dir "$d" --trace "$d/$axis.jsonl" \
+    < "$d/$axis.prompt" 2> "$d/$axis.log" > "$d/$axis.json" &
+done
+wait
+```
+Read `jq -r .result "$d/<axis>.json"` and print `.tool_calls` + `.opened`. Rerun once if missing, `.is_error`, or `.tool_calls == 0`, then report failed. Never write an axis's report yourself.
+Fallback under T3 Code (only if `peer.ts` cannot run): `delegate_task` (`mode: "async"`) per axis on the Sol route (`reasoningEffort: "medium"`), reading `$d/<axis>.prompt` from repo root without editing tracked files. If an axis fails or `t3_thread_read(view: "activity")` shows 0 tool calls, rerun once then report failed.
 
 ### 4. Aggregate
 
