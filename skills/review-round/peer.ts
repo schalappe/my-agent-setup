@@ -62,6 +62,7 @@ async function command(access: Access, model: string, effort: Effort, schemaPath
     return [
       "claude", "-p", "--model", model, "--effort", effort,
       "--output-format", "stream-json", "--verbose", "--no-session-persistence",
+      "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
       ...(access === "read"
         ? ["--permission-mode", "plan", "--tools", "Read,Grep,Glob"]
         : access === "shell"

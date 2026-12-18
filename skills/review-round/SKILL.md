@@ -59,8 +59,8 @@ tree=$(bun $gate tree)
 
 Two modes keep review iterations fast while requiring full proof before convergence:
 
-- **Fast mode (default during review/fix rounds, until `gate` prints `review loop: reviews clean; run full verification next`)**: run `bun $gate brief $N --fast > "$p/verify.brief"`. Assign only fast checks (compile, static checks/linters/formatters on touched modules, focused unit tests, frontend `typecheck`/`lint`/`bun test`)—no heavy integration/Cargo/Cucumber suites and no live stack launch. The verifier writes `"mode": "fast"` in `verify-$N.json`. `gate.ts` never converges on a `fast` verification.
-- **Full mode (once reviews are clean, or when reusing a full `verify-0.json` on an unchanged tree)**: run `bun $gate brief $N > "$p/verify.brief"`. Green requires both full repo checks (`gates.sh`, `postgresTest`, domain Cucumber, etc.) and a live exercise (tests alone are not proof). On a multi-ticket stack merged top-down, run full verification once on the assembled top layer after lower layers have converged in `fast` mode, rather than repeating full verification on every intermediate layer.
+- **Fast mode (default during review/fix rounds, until `gate` prints `review loop: reviews clean; run full verification next`)**: run fast checks deterministically in the conductor shell with `bun $gate verify-fast $N -- '<cmd1>' ['<cmd2>' ...]` (no Codex verifier dispatch, 0 LLM calls). Select only fast checks (compile, static checks/linters/formatters on touched modules, focused unit tests, frontend `typecheck`/`lint`/`bun test`)—combine Gradle tasks where possible instead of booting multiple JVMs. `verify-fast` records `exec/*.json`, writes `verify-$N.json` with `"mode": "fast"`, and prints `green` or `red`. `gate.ts` never converges on a `fast` verification.
+- **Full mode (once reviews are clean, or when reusing a full `verify-0.json` on an unchanged tree)**: run heavy checks (`gates.sh`, `postgresTest`, domain Cucumber) from the conductor shell via detached `bun $gate exec $N -- '<cmd>'` + one blocking wait (`0` LLM polling turns inside Codex), then dispatch the GPT-6.2 Sol verifier (`reasoningEffort: "medium"`) with `bun $gate brief $N > "$p/verify.brief"` strictly for the 2–5 live scenarios and writing `verify-$N.json` (copying the conductor's finished `exec/*.json` records unchanged). On a multi-ticket stack merged top-down, enforce `fast` mode on lower layers and run `full` verification once on the assembled top layer.
 
 1. **Checks**: find check commands from nearest `AGENTS.md`, package scripts, `Makefile`, `justfile`, or CI config (if none, live exercise alone decides). In fast mode, select only the fast static/unit subset; in full mode, select every required gate.
 2. **Live exercise** *(full mode only)*: write **2–5 concrete scenarios (hard cap: 5)** with expected observable outcomes, focused strictly on real end-to-end wiring (DB/HTTP/UI); never duplicate acceptance matrices already covered by committed IT/PostgreSQL tests (`gate.ts verify` warns above 5):
@@ -98,13 +98,13 @@ Before any same-round rerun, archive with `bun $gate attempt $N` and regenerate 
 
 ### Verifier
 
-Run GPT-6.2 Sol with `$p/verify.brief`. Set `verify_effort=low` for command-only checks (including suites and container checks), `verify_effort=medium` for functional, browser, API or mixed scenarios.
-- **Under T3 Code**: `delegate_task` on the [Sol route](harness.md#model-roles) (`reasoningEffort: "<verify_effort>"`, `mode: "async"`, follow `next`), explicitly stating it is authorized by the user via `/implement` or `/review-round` to verify our own app on a local disposable stack. Instruct it to read `~/.agents/skills/review-round/verifier.md` and `$p/verify.brief` (absolute paths), work only in `$wt`, run checks via `bun $gate exec $N -- '<command>'`, write `verify-$N.json`, and not open `review-round/SKILL.md` or unlisted skills.
+Used in `full` mode only (never in `fast` mode, where `gate.ts verify-fast` runs deterministically). Run GPT-6.2 Sol (`reasoningEffort: "medium"`) with `$p/verify.brief` to execute the 2–5 live scenarios and write `verify-$N.json` using the conductor's already-finished `round-$N/exec/*.json` records:
+- **Under T3 Code**: `delegate_task` on the [Sol route](harness.md#model-roles) (`reasoningEffort: "medium"`, `mode: "async"`, follow `next`), explicitly stating it is authorized by the user via `/implement` or `/review-round` to verify our own app on a local disposable stack. Instruct it to read `~/.agents/skills/review-round/verifier.md` and `$p/verify.brief` (absolute paths), work only in `$wt`, reuse finished `round-$N/exec/*.json` records without re-running them, write `verify-$N.json`, and not open `review-round/SKILL.md` or unlisted skills.
 - **Outside T3 Code**:
   ```bash
   cd "$wt"
   cat ~/.agents/skills/review-round/verifier.md "$p/verify.brief" \
-    | bun $peer --model gpt-6.2-sol --effort "$verify_effort" --access full --trace "$p/verify.jsonl" 2> "$p/verify.log" > "$p/verify.out.json"
+    | bun $peer --model gpt-6.2-sol --effort medium --access full --trace "$p/verify.jsonl" 2> "$p/verify.log" > "$p/verify.out.json"
   jq -r .result "$p/verify.out.json"
   ```
 
@@ -118,20 +118,19 @@ Run `slices=$(bun $gate slice $N)`. On the first reviewed round, it writes one f
 
 Write each slice's model and effort per [harness.md](harness.md#model-roles) to `$p/route`, one `<slice> gpt-6.2-sol medium` line per name in `$slices`.
 
-Run up to 8 reviewer peers in parallel (fresh context, read-only), then `bun $gate reviewed $N`:
-- **Under T3 Code**: `delegate_task` per slice `S` (the Sol route with `reasoningEffort: "<slice-effort>"`, `mode: "async"`), instructing it to read `$p/review-$S.prompt` in `$wt` (read-only), print each bundle file listed at the top of `<slice>` (`slice-<letter>.patch`, or its `.bundle-N.patch` parts) with one `cat` each, reply ONLY with JSON matching `~/.agents/skills/review-round/reviewer-schema.json`, and open no other skills. When done, paginate `t3_thread_read(threadId, view: "activity", afterPosition: -1, limit: 100, maxCharsPerItem: 20000)` to `$p/review-$S.jsonl` (one page per line), then run `bun $gate reviewed $N`. If activity pages are too large or truncated, run the slices with `peer.ts --model gpt-6.2-sol --effort <slice-effort> --trace "$p/review-$S.jsonl"` below instead (writes directly to disk with zero tokens in conductor context); never read T3's internal SQLite database.
-- **Outside T3 Code**:
-  ```bash
-  cd "$wt"
-  i=0
-  while read -r S model effort; do
-    bun $peer --model "$model" --effort "$effort" --access read --schema ~/.agents/skills/review-round/reviewer-schema.json --add-dir "$p" \
-      --trace "$p/review-$S.jsonl" < "$p/review-$S.prompt" 2> "$p/review-$S.log" > /dev/null &
-    i=$((i + 1)); [ $((i % 8)) -eq 0 ] && wait
-  done < "$p/route"
-  wait
-  bun $gate reviewed $N
-  ```
+Run up to 8 reviewer peers in parallel (fresh context, read-only), then `bun $gate reviewed $N`. Prefer headless `peer.ts` everywhere (including under T3 Code): it writes traces directly to disk with zero tokens in conductor context and no MCP cold-start overhead:
+```bash
+cd "$wt"
+i=0
+while read -r S model effort; do
+  bun $peer --model "$model" --effort "$effort" --access read --schema ~/.agents/skills/review-round/reviewer-schema.json --add-dir "$p" \
+    --trace "$p/review-$S.jsonl" < "$p/review-$S.prompt" 2> "$p/review-$S.log" > /dev/null &
+  i=$((i + 1)); [ $((i % 8)) -eq 0 ] && wait
+done < "$p/route"
+wait
+bun $gate reviewed $N
+```
+Fallback under T3 Code (only when `peer.ts` cannot run): `delegate_task` per slice `S` (Sol route, `reasoningEffort: "medium"`, `mode: "async"`), paginate `t3_thread_read(threadId, view: "activity", afterPosition: -1, limit: 100, maxCharsPerItem: 20000)` to `$p/review-$S.jsonl`, then run `bun $gate reviewed $N`; never read T3's internal SQLite database.
 
 `reviewed` writes `review-S.json` only from proven traces (schema valid + every slice file opened). Exit 1 → rerun the slices listed on `rerun:` once; still exit 1 → stop and show details. Print the per-reviewer summary lines after the round line. Never self-review, never hand-write `review-S.json`, and never edit generated prompts (change `gate.ts` instead).
 

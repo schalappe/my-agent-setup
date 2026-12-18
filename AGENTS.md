@@ -39,8 +39,8 @@ Read the rules below as consequences of two ideas, not a checklist:
 
 ## Delegation and verification
 
-- Fixed model roles (Opus 5.5 writes all code/fixes; GPT-6.2 Sol runs every review, `branch-review`, re-review, plan critique, cold read, verification, and same-defect judgment; Sonnet 5.5 handles read-only research; `gate.ts` gives verdicts; every model runs through its native Claude Code or Codex harness): `~/.agents/skills/review-round/harness.md#model-roles`. Delegate only read-only legwork to cheaper agents; money, security, and migration decisions stay with Main.
-- Main may run quick read-only checks (~30 s), focused test files, typecheck, and formatters, and launch/clean up a repo's `verify-<app>` stack. Gates, full suites, and live browser/API/container checks go to the GPT-6.2 Sol verifier (`low` for command-only checks, `medium` otherwise) once edits settle. Don't repeat its work.
+- Fixed model roles (Opus 5.5 writes production code and non-trivial fixes; Sonnet 5.5 handles read-only exploration, orchestration conductors, and mechanical tasks like `simplify`, `harmonise`, `promote lessons`, and `merge base`; GPT-6.2 Sol runs reviews, `branch-review`, re-reviews, plan critiques, cold reads, live verification scenarios, and same-defect judgments; `gate.ts` runs deterministic `fast` checks and gives verdicts; every model runs through its native Claude Code or Codex harness): `~/.agents/skills/review-round/harness.md#model-roles`. Delegate only read-only legwork and mechanical tasks to cheaper agents; money, security, and migration decisions stay with Main.
+- Main runs quick read-only checks (~30 s), focused test files, typecheck, formatters, `gate.ts verify-fast`, and detached heavy checks (`gates.sh`, `postgresTest`, `e2e-run.sh`) with a single blocking wait (0 LLM polling turns), and launches/cleans up a repo's `verify-<app>` stack. Live browser/API/functional verification scenarios go to the GPT-6.2 Sol verifier (`medium`) once edits settle. Don't repeat its work.
 - Before a wait over ~10 minutes, state what runs, expected duration, and where progress shows.
 - Verify the real UI and backend (loading, empty, error, permission states); unit tests, mocks, and seeded data don't prove acceptance. Report unreachable states.
 - After two fixes sharing one assumption fail the same check, write the assumption down and test it before a third fix.
@@ -53,4 +53,4 @@ Read the rules below as consequences of two ideas, not a checklist:
 
 ## Tools
 
-Prefer `bun` over node/npm, `uv` over pip/poetry, `gh` for GitHub, `bunx ctx7` for library docs, and `rg`, `fd`, `sd`, `jq` in the shell. Repository scripts and lockfiles win. This machine's `tail` is uutils: write `tail -n 12`, since `tail -12 a b` fails.
+Prefer `bun` over node/npm, `uv` over pip/poetry, `gh` for GitHub, and `bunx ctx7` for library docs. Use native file tools (`Read` with line ranges, `Grep`, `Glob`, `Edit`) instead of shell commands for reading, searching, and editing files, and bound noisy shell output (`| head -n 80`).

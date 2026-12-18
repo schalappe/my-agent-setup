@@ -1208,14 +1208,7 @@ async function execCheck(round: number, base: boolean, words: string[]): Promise
   const gradleLock = /(^|[\s;&|(/])(gradlew|(?:scripts\/)?gates\.sh|(?:scripts\/)?e2e-run\.sh|(?:scripts\/)?e2e-shards\.sh)\b/.test(command) && Bun.which("flock")
     ? ["flock", `${(await $`git rev-parse --absolute-git-dir`.cwd(cwd).text()).trim()}/gradle.lock`]
     : [];
-  const needsNoDaemon = /(^|[\s;&|(/])gradlew\b/.test(command)
-    && /\b(cucumber|postgresTest)\b/.test(command)
-    && !/org\.gradle\.daemon=/.test(command)
-    && !(process.env.GRADLE_OPTS ?? "").includes("-Dorg.gradle.daemon=");
-  const env = needsNoDaemon
-    ? { ...process.env, GRADLE_OPTS: `${process.env.GRADLE_OPTS ? `${process.env.GRADLE_OPTS} ` : ""}-Dorg.gradle.daemon=false` }
-    : process.env;
-  const child = Bun.spawn([...gradleLock, ...shell], { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([...gradleLock, ...shell], { cwd, env: process.env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   const log = Bun.file(record.log).writer();
   const pump = async (stream: ReadableStream<Uint8Array>, out: NodeJS.WriteStream) => {
     for await (const chunk of stream) {
@@ -1234,6 +1227,32 @@ async function execCheck(round: number, base: boolean, words: string[]): Promise
   renameSync(`${path}.tmp`, path);
   console.error(`exec ${k}: exit ${exit} in ${seconds}s, log ${record.log}`);
   return exit;
+}
+
+// Runs fast checks deterministically in the conductor shell, writes verify-N.json (mode "fast"), and prints the outcome.
+async function verifyFast(round: number, commands: string[]): Promise<string> {
+  if (commands.length === 0) throw new Error("usage: gate.ts verify-fast <round number> -- <cmd1> [<cmd2> ...]");
+  const dir = await stateDir();
+  const cwd = process.cwd();
+  const head = (await $`git rev-parse HEAD`.cwd(cwd).text()).trim();
+  const currentTree = await tree(cwd);
+  for (const cmd of commands) {
+    await execCheck(round, false, [cmd]);
+  }
+  const records = await readExecRecords(dir, round);
+  const checks: Check[] = commands.map((cmd) => {
+    const match = records
+      .filter(({ record }) => !record.base && record.tree === currentTree && record.command === cmd && record.exit !== undefined)
+      .at(-1);
+    if (!match) throw new Error(`verify-fast: missing exec record for command: ${cmd}`);
+    return { command: cmd, exit: match.record.exit!, ...(match.record.seconds !== undefined ? { seconds: match.record.seconds } : {}) };
+  });
+  const verifyPath = `${dir}/verify-${round}.json`;
+  const payload: Verify = { head, tree: currentTree, mode: "fast", checks, scenarios: [] };
+  await Bun.write(`${verifyPath}.tmp`, `${JSON.stringify(payload, null, 2)}\n`);
+  renameSync(`${verifyPath}.tmp`, verifyPath);
+  const outcome = await readVerify(dir, String(round));
+  return describeOutcome(outcome);
 }
 
 // Waits for round N's running checks, at most WAIT_MINUTES, then prints every record. Exit 1 = some still run.
@@ -1682,6 +1701,13 @@ if (import.meta.main) {
     }
     if (command === "slice") {
       console.log((await slice(roundArg(args[0], "slice <round number>"))).join("\n"));
+      process.exit(0);
+    }
+    if (command === "verify-fast") {
+      const usage = "verify-fast <round number> -- <cmd1> [<cmd2> ...]";
+      const round = Number(roundArg(args[0], usage));
+      if (args[1] !== "--" || args.length < 3) throw new Error(`usage: gate.ts ${usage}`);
+      console.log(await verifyFast(round, args.slice(2)));
       process.exit(0);
     }
     if (command === "verify") {
