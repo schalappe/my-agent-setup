@@ -16,6 +16,7 @@ Verify → review → fix rounds on a PR (e.g. `/review-round #42 5`). The skill
 
 ## Preflight (once)
 
+- **Conductor model**: if you are running on Opus 5.5, stop immediately and tell the user to switch the conductor thread to Claude Sonnet 5.5 (`medium`) or GPT-6.2 Sol (`low`).
 - **PR & branch**:
   - `#N` given: `gh pr view <N> --json number,state,headRefName,isCrossRepository`. Stop if `state != OPEN` or `isCrossRepository == true`. `branch = headRefName`.
   - No `#N`: `branch = $(git branch --show-current)`, resolve PR via `gh pr view "$branch" --json number` (stop if missing).
@@ -85,7 +86,7 @@ If `K < N`, run `bun $gate reuse $K $N` then `bun $gate verify $N`; if `K == N` 
 - Rerun path-scoped checks (with `--since <head of verify-K>`), any check/scenario that failed/blocked after `K`, and any slow suite or scenario reached by changed files (build/dep/config changes reach everything; migrations reach affected tables/seeds or everything for core tables; rerun when unsure). Rerun a failed slow suite filtered to its failed classes/tags unless changes hit the whole suite.
 - Carry every other candidate by appending stderr's `Carried entries:` header and those JSON lines unchanged; print carried entries alongside changed files.
 - Append exact check commands (paths relative to `wt`), scenarios, isolation rule, stack line, and `verify-<app>` path (never restate paths or contract already in `brief`/`verifier.md`).
-- Before dispatching, run [Land](handover.md#land) step 1's base listing; if any file moved on base, merge base first, then re-run `prepare` and `brief`. Dispatch the [Verifier](#verifier).
+- Before dispatching the **first `full` verification** (never after a green `full` verification unless a touched file moved on base or GitHub reports `CONFLICTING`), run [Land](handover.md#land) step 1's base listing; if any touched file moved on base, merge base once first, then re-run `prepare` and `brief`. Skip base merges when base moved only in unrelated files. Dispatch the [Verifier](#verifier).
 
 **Act on `bun $gate verify $N`** (never the agent's summary):
 - `green` → continue.
