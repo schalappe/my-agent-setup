@@ -1,0 +1,78 @@
+#!/usr/bin/env bun
+// PreToolUse hook for Claude Code's Bash tool.
+// Exits 2 with a concise stderr redirect on forbidden anti-patterns; exits 0 otherwise.
+// Modes via PEER_BASH_GUARD_MODE:
+//   - "conductor" (default): blocks Gradle daemon=false and sleep/nohup polling loops.
+//   - "worker": also blocks Bash file-inspection/search (cat/sed/head/nl/grep/rg/find)
+//     and inline python3 file-editing heredocs so workers use native Read/Grep/Glob/Edit/Write.
+
+type HookInput = {
+  tool_name?: string;
+  tool_input?: { command?: string };
+};
+
+const BUILD_OR_CLI =
+  /(?:^|[\s;&|(])(?:git|gh|(?:\.\/)?gradlew|(?:scripts\/)?gates\.sh|(?:scripts\/)?e2e-run\.sh|(?:scripts\/)?e2e-shards\.sh|(?:scripts\/)?slot\.sh|(?:scripts\/)?it-preflight\.sh|(?:scripts\/)?create-it-tenants\.sh|(?:scripts\/)?e2e-template\.sh|check_docs_links\.py|bun|bunx|npm|npx|uv|docker|psql|curl|jq|mkdir|cp|mv|rm|chmod|kill|ps|pgrep|ls|wc|diff|peer\.ts|gate\.ts|unittest|pytest|cargo|rustc|java|javac)(?=\s|$)/;
+
+export function checkCommand(cmd: string, mode: "conductor" | "worker"): string | null {
+  const trimmed = cmd.trim();
+  if (!trimmed) return null;
+
+  // 1. Never disable the Gradle daemon when invoking Gradle / gates.sh.
+  if (
+    /(?:GRADLE_OPTS=[^\s;|&]*daemon=false|\b(?:\.\/)?gradlew\b[^\n]*(?:--no-daemon|-Dorg\.gradle\.daemon=false)|\bscripts\/gates\.sh\b[^\n]*daemon=false)/.test(
+      trimmed,
+    )
+  ) {
+    return "Blocked: keep the Gradle daemon warm (never set -Dorg.gradle.daemon=false or --no-daemon).";
+  }
+
+  // 2. Never use sleep/nohup polling loops.
+  if (
+    /\b(?:for|while|until)\b[^\n;]*;\s*do\b[^\n]*\bsleep\b/.test(trimmed) ||
+    /\bnohup\b[^\n]*&/.test(trimmed) ||
+    /\bsleep\s+\d+[^\n]*(?:gh\s+pr\s+checks|pgrep|tail|cat|grep)/.test(trimmed) ||
+    /^\s*sleep\s+(?:[1-9]\d+|\d{3,})\b/.test(trimmed)
+  ) {
+    return "Blocked: never use sleep/nohup polling loops. Use Bash(run_in_background: true) + t3_background_wait (or end turn), or watch_pull_request for PR checks.";
+  }
+
+  if (mode !== "worker") return null;
+
+  // 3. Worker-only: block inline python3 file-editing heredocs / -c open/write_text.
+  if (
+    /\bpython3?\s+-\s*<</.test(trimmed) &&
+    /(?:open\(|write_text|read_text|Path\()/.test(trimmed)
+  ) {
+    return "Blocked: use native Edit or Write instead of inline python3 file-editing scripts.";
+  }
+
+  // 4. Worker-only: block pure shell file inspection / search when no build/VCS/CLI tool runs.
+  const withoutLead = trimmed.replace(/^(?:cd\s+[^;&\n]+\s*(?:&&|;)\s*)+/, "");
+  if (
+    /(?:^|[\s;&|(])(?:cat|sed|head|nl|rg|grep|find)\s/.test(withoutLead) &&
+    !BUILD_OR_CLI.test(withoutLead)
+  ) {
+    return "Blocked: use native Read (with line ranges), Grep, or Glob instead of shell cat/sed/head/nl/grep/rg/find.";
+  }
+
+  return null;
+}
+
+if (import.meta.main) {
+  const raw = await Bun.stdin.text();
+  let input: HookInput = {};
+  try {
+    input = JSON.parse(raw);
+  } catch {
+    process.exit(0);
+  }
+  if (input.tool_name && input.tool_name !== "Bash") process.exit(0);
+  const command = input.tool_input?.command ?? "";
+  const mode = process.env.PEER_BASH_GUARD_MODE === "worker" ? "worker" : "conductor";
+  const reason = checkCommand(command, mode);
+  if (reason) {
+    console.error(reason);
+    process.exit(2);
+  }
+}

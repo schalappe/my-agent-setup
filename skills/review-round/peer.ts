@@ -6,7 +6,7 @@
 //
 //   bun peer.ts --check [--model MODEL]
 //       runs the peer once on a one-line prompt; prints `<engine> <model>` and exits 0, or says what failed and exits 1.
-//   bun peer.ts --access read|shell|full --trace FILE [--model MODEL] [--effort LEVEL] [--schema FILE] [--add-dir DIR]... < prompt > answer.json
+//   bun peer.ts --access read|shell|full --trace FILE [--model MODEL] [--effort LEVEL] [--max-turns N] [--schema FILE] [--add-dir DIR]... < prompt > answer.json
 //       one run from the current directory (defaults: gpt-6.2-sol, effort medium; `claude-*` runs through `claude -p`,
 //       all other models through `codex exec`). FILE receives the raw JSONL trace (the evidence trace.ts and the review
 //       gate read). Stdout gets {engine, model, is_error, result, structured_output, opened, tool_calls}.
@@ -18,7 +18,7 @@ import { type Engine, readTrace, type Trace } from "./trace";
 
 export type Access = "read" | "shell" | "full";
 export type Effort = "low" | "medium";
-export type PeerOptions = { model?: string; effort?: Effort };
+export type PeerOptions = { model?: string; effort?: Effort; maxTurns?: number };
 
 export const EFFORTS: readonly Effort[] = ["low", "medium"];
 export const REVIEW_PEER = { model: "gpt-6.2-sol", effort: "medium" as Effort };
@@ -27,11 +27,22 @@ export const SAME_DEFECT_PEER = { model: "gpt-6.2-sol", effort: "medium" as Effo
 const CLAUDE_TOOL_HYGIENE_PROMPT =
   "Use native Read (with line ranges), Grep, Glob, Edit, and Write for all file inspection, search, and editing; use Bash only for builds, tests, git, and CLIs—never cat/sed/head/nl/rg/python3 file loops. You are already running inside the target worktree; omit redundant `cd` prefixes. Cap noisy Bash output (`| tail -n 80` or redirect to a log file). Never disable the Gradle daemon (`-Dorg.gradle.daemon=false`).";
 
+const BASH_GUARD_SETTINGS = JSON.stringify({
+  hooks: {
+    PreToolUse: [
+      {
+        matcher: "Bash",
+        hooks: [{ type: "command", command: `PEER_BASH_GUARD_MODE=worker bun ${join(import.meta.dir, "bash-guard.ts")}` }],
+      },
+    ],
+  },
+});
+
 export function engineForModel(model: string): Engine {
   return /^(claude-|opus$|sonnet$|haiku$)/.test(model) ? "claude" : "codex";
 }
 
-type Options = { check: boolean; access?: Access; trace?: string; model: string; effort: Effort; schema?: string; addDirs: string[] };
+type Options = { check: boolean; access?: Access; trace?: string; model: string; effort: Effort; maxTurns?: number; schema?: string; addDirs: string[] };
 
 function parseArgs(argv: string[]): Options {
   const options: Options = { check: false, model: REVIEW_PEER.model, effort: REVIEW_PEER.effort, addDirs: [] };
@@ -47,6 +58,11 @@ function parseArgs(argv: string[]): Options {
     else if (flag === "--trace") options.trace = value();
     else if (flag === "--model") options.model = value();
     else if (flag === "--effort") options.effort = value() as Effort;
+    else if (flag === "--max-turns") {
+      const n = Number(value());
+      if (!Number.isInteger(n) || n < 1) throw new Error("--max-turns must be a positive integer");
+      options.maxTurns = n;
+    }
     else if (flag === "--schema") options.schema = value();
     else if (flag === "--add-dir") options.addDirs.push(value());
     else throw new Error(`unknown argument ${flag}`);
@@ -59,18 +75,19 @@ function parseArgs(argv: string[]): Options {
   return options;
 }
 
-async function command(access: Access, model: string, effort: Effort, schemaPath?: string, addDirs: string[] = []): Promise<string[]> {
+async function command(access: Access, model: string, effort: Effort, schemaPath?: string, addDirs: string[] = [], maxTurns?: number): Promise<string[]> {
   if (engineForModel(model) === "claude") {
     const schema = schemaPath ? await readFile(schemaPath, "utf8") : undefined;
     return [
       "claude", "-p", "--model", model, "--effort", effort,
       "--output-format", "stream-json", "--verbose", "--no-session-persistence",
       "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+      ...(maxTurns ? ["--max-turns", String(maxTurns)] : []),
       ...(access === "read"
         ? ["--permission-mode", "plan", "--tools", "Read,Grep,Glob"]
         : access === "shell"
-          ? ["--dangerously-skip-permissions", "--tools", "Read,Grep,Glob,Bash", "--append-system-prompt", CLAUDE_TOOL_HYGIENE_PROMPT]
-          : ["--dangerously-skip-permissions", "--append-system-prompt", CLAUDE_TOOL_HYGIENE_PROMPT]),
+          ? ["--dangerously-skip-permissions", "--tools", "Read,Grep,Glob,Bash", "--append-system-prompt", CLAUDE_TOOL_HYGIENE_PROMPT, "--settings", BASH_GUARD_SETTINGS]
+          : ["--dangerously-skip-permissions", "--append-system-prompt", CLAUDE_TOOL_HYGIENE_PROMPT, "--settings", BASH_GUARD_SETTINGS]),
       ...addDirs.flatMap((dir) => ["--add-dir", dir]),
       ...(schema ? ["--json-schema", schema] : []),
     ];
@@ -100,8 +117,9 @@ export async function runPeer(
   // A Bun.file stdout writes from the start without truncating, so a rerun would leave the tail of the previous
   // run's trace behind, and its reads and answer would count as this run's.
   await rm(traceFile, { force: true });
-  const child = Bun.spawn(await command(access, model, effort, schemaPath, addDirs), {
+  const child = Bun.spawn(await command(access, model, effort, schemaPath, addDirs, peer.maxTurns), {
     cwd,
+    env: { ...process.env, PEER_BASH_GUARD_MODE: "worker" },
     stdin: new Blob([prompt]),
     stdout: Bun.file(traceFile),
     stderr: "inherit",
@@ -136,6 +154,7 @@ if (import.meta.main) {
       const { exit, trace } = await runPeer(options.access!, prompt, options.trace!, options.schema, undefined, {
         model: options.model,
         effort: options.effort,
+        maxTurns: options.maxTurns,
       }, options.addDirs);
       console.log(
         JSON.stringify({

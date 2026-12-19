@@ -1171,12 +1171,12 @@ function claimRecord(execDir: string, record: ExecRecord & { started: string }):
 
 // Runs one check and records what the gate itself observed. The record exists from the start without `exit`, so a
 // check still running, or killed with its exec process, never reads as a result.
-async function execCheck(round: number, base: boolean, words: string[]): Promise<number> {
+async function execCheck(round: number, base: boolean, words: string[], overrideCwd?: string): Promise<number> {
   const command = words.join(" ");
   if (!command) throw new Error("usage: gate.ts exec <round> [--base] -- <command>");
   const dir = await stateDir();
   const roundDir = `${dir}/round-${round}`;
-  let cwd = process.cwd();
+  let cwd = overrideCwd ?? process.cwd();
   if (base) {
     const baseFile = Bun.file(`${roundDir}/base`);
     if (!(await baseFile.exists())) throw new Error(`${roundDir}/base: missing; gate.ts prepare ${round} writes it`);
@@ -1233,11 +1233,11 @@ async function execCheck(round: number, base: boolean, words: string[]): Promise
 async function verifyFast(round: number, commands: string[]): Promise<string> {
   if (commands.length === 0) throw new Error("usage: gate.ts verify-fast <round number> -- <cmd1> [<cmd2> ...]");
   const dir = await stateDir();
-  const cwd = process.cwd();
+  const cwd = await toplevel();
   const head = (await $`git rev-parse HEAD`.cwd(cwd).text()).trim();
   const currentTree = await tree(cwd);
   for (const cmd of commands) {
-    await execCheck(round, false, [cmd]);
+    await execCheck(round, false, [cmd], cwd);
   }
   const records = await readExecRecords(dir, round);
   const checks: Check[] = commands.map((cmd) => {
