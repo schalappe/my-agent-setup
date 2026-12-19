@@ -24,6 +24,9 @@ export const EFFORTS: readonly Effort[] = ["low", "medium"];
 export const REVIEW_PEER = { model: "gpt-6.2-sol", effort: "medium" as Effort };
 export const SAME_DEFECT_PEER = { model: "gpt-6.2-sol", effort: "medium" as Effort };
 
+const CLAUDE_TOOL_HYGIENE_PROMPT =
+  "Use native Read (with line ranges), Grep, Glob, Edit, and Write for all file inspection, search, and editing; use Bash only for builds, tests, git, and CLIs—never cat/sed/head/nl/rg/python3 file loops. You are already running inside the target worktree; omit redundant `cd` prefixes. Cap noisy Bash output (`| tail -n 80` or redirect to a log file). Never disable the Gradle daemon (`-Dorg.gradle.daemon=false`).";
+
 export function engineForModel(model: string): Engine {
   return /^(claude-|opus$|sonnet$|haiku$)/.test(model) ? "claude" : "codex";
 }
@@ -66,8 +69,8 @@ async function command(access: Access, model: string, effort: Effort, schemaPath
       ...(access === "read"
         ? ["--permission-mode", "plan", "--tools", "Read,Grep,Glob"]
         : access === "shell"
-          ? ["--dangerously-skip-permissions", "--tools", "Read,Grep,Glob,Bash"]
-          : ["--dangerously-skip-permissions"]),
+          ? ["--dangerously-skip-permissions", "--tools", "Read,Grep,Glob,Bash", "--append-system-prompt", CLAUDE_TOOL_HYGIENE_PROMPT]
+          : ["--dangerously-skip-permissions", "--append-system-prompt", CLAUDE_TOOL_HYGIENE_PROMPT]),
       ...addDirs.flatMap((dir) => ["--add-dir", dir]),
       ...(schema ? ["--json-schema", schema] : []),
     ];
