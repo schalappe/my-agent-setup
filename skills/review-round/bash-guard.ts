@@ -47,12 +47,16 @@ export function checkCommand(cmd: string, mode: "conductor" | "worker"): string 
     return "Blocked: use native Edit or Write instead of inline python3 file-editing scripts.";
   }
 
-  // 4. Worker-only: block pure shell file inspection / search when no build/VCS/CLI tool runs.
-  const withoutLead = trimmed.replace(/^(?:cd\s+[^;&\n]+\s*(?:&&|;)\s*)+/, "");
-  if (
-    /(?:^|[\s;&|(])(?:cat|sed|head|nl|rg|grep|find)\s/.test(withoutLead) &&
-    !BUILD_OR_CLI.test(withoutLead)
-  ) {
+  // 4. Worker-only: block pure shell file inspection / search per chained segment so `git status && cat Foo.java`
+  // cannot bypass the guard. Allow targeted log inspection (grep/rg/tail/head on .log or /tmp/ files).
+  const segments = trimmed.split(/\s*(?:&&|\|\||;|\n)\s*/);
+  for (const rawSeg of segments) {
+    const seg = rawSeg.replace(/^(?:cd\s+\S+\s*)/, "").trim();
+    if (!seg) continue;
+    if (!/(?:^|\|\s*)(?:cat|sed|head|nl|rg|grep|find)\s/.test(seg)) continue;
+    if (BUILD_OR_CLI.test(seg)) continue;
+    // Allow inspecting a redirected build/test log file with grep/rg/head (never raw `cat` of a whole log).
+    if (/^(?:rg|grep|head)\s/.test(seg) && /(?:\.log\b|\/tmp\/|\/evidence\/)/.test(seg)) continue;
     return "Blocked: use native Read (with line ranges), Grep, or Glob instead of shell cat/sed/head/nl/grep/rg/find.";
   }
 

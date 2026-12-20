@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { baseRunRan, buildReviewPrompt, convergedRound, describeDiff, diffBloat, diffSize, extractFailedTests, FINDING_RULES, failuresCoveredByBase, type Finding, formatReviewGuide, hotspots, judgeBatches, bundleParts, liveScenarioWarning, MAX_LIVE_SCENARIOS, pairKey, patchParts, postResumeDivergence, RE_REVIEW_TASK, readReviewGuide, reviewTask, repeatsEarlier, resumedAfter, skillChecklist, verificationChecklist } from "./gate";
+import { baseRunRan, buildReviewPrompt, convergedRound, describeDiff, diffBloat, diffSize, extractFailedTests, FINDING_RULES, failuresCoveredByBase, type Finding, formatReviewGuide, hotspots, judgeBatches, bundleParts, liveScenarioWarning, MAX_LIVE_SCENARIOS, pairKey, patchParts, postResumeDivergence, RE_REVIEW_TASK, readReviewGuide, reviewTask, repeatsEarlier, resumedAfter, skillChecklist, verificationChecklist, verifyFastProblem } from "./gate";
 
 test("diffSize counts hand-written lines and skips generated and binary files", () => {
   const numstat = "10\t2\tsrc/a.ts\n300\t280\tbun.lock\n-\t-\tlogo.png\n5\t0\tdocs/with\ttab.md\n";
@@ -980,4 +980,16 @@ test("liveScenarioWarning flags full verifications above MAX_LIVE_SCENARIOS and 
   const warn = liveScenarioWarning({ mode: "full", scenarios: mk(24) });
   expect(warn).toContain("24 live scenarios");
   expect(warn).toContain(`cap is ${MAX_LIVE_SCENARIOS}`);
+});
+
+test("verifyFastProblem rejects heavy gates/postgresTest/E2E/full check and allows fast checks", () => {
+  expect(verifyFastProblem("cd backend && scripts/gates.sh --it-tests FooIntegrationTest")).toContain("gates.sh");
+  expect(verifyFastProblem("cd backend && ./gradlew :fineract-provider:postgresTest --tests '*Foo'")).toContain("postgresTest");
+  expect(verifyFastProblem("cd backend && scripts/e2e-run.sh --tags @loans")).toContain("Cucumber/Playwright/E2E");
+  expect(verifyFastProblem("cd backend && ./gradlew :fineract-loan:check :fineract-provider:check")).toContain("-x test");
+  expect(verifyFastProblem("cd backend && ./gradlew :integration-tests:test --tests '*Foo'")).toContain(":integration-tests:test");
+  expect(verifyFastProblem("cd backend && ./gradlew :fineract-loan:spotlessCheck :fineract-loan:test --tests '*Foo'")).toBeUndefined();
+  expect(verifyFastProblem("cd backend && ./gradlew :fineract-loan:check -x test -x postgresTest")).toBeUndefined();
+  expect(verifyFastProblem("cd backend && scripts/gates.sh --dry-run")).toBeUndefined();
+  expect(verifyFastProblem("cd frontend && bun test")).toBeUndefined();
 });

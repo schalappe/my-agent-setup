@@ -8,6 +8,8 @@ disable-model-invocation: true
 
 Run the **ticket loop** on the ticket the user names. With no ticket named, show what needs attention first.
 
+**Wave cap:** triage at most **5 tickets per session** (or `/compact` between waves) so context never balloons on large parent epics.
+
 ## Trackers
 
 Read the repo's `docs/agents/issue-tracker.md` (written by `/setup-repo`) first. GitHub through `gh` is the default. A second tracker (e.g. YouTrack for business requests and UAT defects) is used only when that doc declares it, with its access path, comment language, assignee, and repo-specific triage rules; the doc wins over this skill. Labels map through `docs/agents/triage-labels.md`. Missing doc: tell the user to run `/setup-repo`.

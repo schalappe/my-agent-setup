@@ -25,7 +25,7 @@ export const REVIEW_PEER = { model: "gpt-6.2-sol", effort: "medium" as Effort };
 export const SAME_DEFECT_PEER = { model: "gpt-6.2-sol", effort: "medium" as Effort };
 
 const CLAUDE_TOOL_HYGIENE_PROMPT =
-  "Use native Read (with line ranges), Grep, Glob, Edit, and Write for all file inspection, search, and editing; use Bash only for builds, tests, git, and CLIs—never cat/sed/head/nl/rg/python3 file loops. You are already running inside the target worktree; omit redundant `cd` prefixes. Cap noisy Bash output (`| tail -n 80` or redirect to a log file). Never disable the Gradle daemon (`-Dorg.gradle.daemon=false`).";
+  "Use native Read (with line ranges), Grep, Glob, Edit, and Write for all file inspection, search, and editing; use Bash only for builds, tests, git, and CLIs—never cat/sed/head/nl/rg/python3 file loops. You are already running inside the target worktree; omit redundant `cd` prefixes. Redirect Gradle/test output to a log file and inspect only failures (`grep -n -C 5 'FAILURE\\|AssertionError' <log> | head -n 80` or `tail -n 60 <log>`); never Read a whole build log, large fixture, or PDF into context. Never disable the Gradle daemon (`-Dorg.gradle.daemon=false`).";
 
 const BASH_GUARD_SETTINGS = JSON.stringify({
   hooks: {
@@ -119,7 +119,11 @@ export async function runPeer(
   await rm(traceFile, { force: true });
   const child = Bun.spawn(await command(access, model, effort, schemaPath, addDirs, peer.maxTurns), {
     cwd,
-    env: { ...process.env, PEER_BASH_GUARD_MODE: "worker" },
+    env: {
+      ...process.env,
+      PEER_BASH_GUARD_MODE: "worker",
+      CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: process.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE ?? "35",
+    },
     stdin: new Blob([prompt]),
     stdout: Bun.file(traceFile),
     stderr: "inherit",

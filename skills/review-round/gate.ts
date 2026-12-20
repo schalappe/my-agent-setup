@@ -198,7 +198,7 @@ const OPEN_RULE = `Print every patch of <slice> in full, test files included, an
 export function reviewTask(): string {
   const powerOfTen = skillChecklist("power-of-ten");
   const hardening = skillChecklist("hardening");
-  return `Review your slice of this pull request diff against its stated intent. ${OPEN_RULE} Report only realistic defects you can point to in those patches: wrong logic, contract violations against the intent, missing error handling at trust boundaries, data loss, missing or incorrect tests for changed behavior. If the repository's AGENTS.md names a review checklist, apply its rules to your slice. Focus on defects that matter in production; skip style, naming, formatting, and hypothetical future needs. Zero findings is a valid result.
+  return `Review your slice of this pull request diff against its stated intent. ${OPEN_RULE} Report only realistic defects you can point to in those patches: wrong logic, contract violations against the intent, missing error handling at trust boundaries, data loss, missing or incorrect tests for changed behavior. <review_guide> already contains the repository's review rules—do not \`cat\` \`AGENTS.md\`, \`docs/agents/review-checklist.md\`, or whole docs; open only the specific source file lines needed to verify a concrete finding. Focus on defects that matter in production; skip style, naming, formatting, and hypothetical future needs. Zero findings is a valid result.
 
 Also check on realistic production paths: a state-changing operation that breaks when retried or interrupted halfway; a guard, retry, cast, or fallback that hides a broken invariant instead of fixing its cause; a check that reads a proxy (cache, mtime, self-report) instead of the real value. For a possible null or bad input, trace the caller before reporting it.
 
@@ -221,7 +221,7 @@ ${FINDING_RULES}`;
 
 // Bounded prompt for re-review rounds (R >= 2): patches hold only the incremental diff since the previous reviewed round,
 // so the reviewer verifies the fixes and catches regressions instead of re-auditing unchanged code for new edge cases.
-export const RE_REVIEW_TASK = `Re-review only the incremental changes since the previous round. ${OPEN_RULE} Check two things: (1) each fix from the previous round resolves its defect without introducing a regression, and (2) no new critical or realistic major defect was introduced by these changes (including any cheapest road to green, and any security defect reachable from untrusted input or an unauthorized caller). Treat unchanged code from earlier rounds as already reviewed unless the new lines break an invariant there. Zero findings is the expected result once fixes are sound.
+export const RE_REVIEW_TASK = `Re-review only the incremental changes since the previous round. ${OPEN_RULE} Do not \`cat\` \`AGENTS.md\`, \`docs/agents/review-checklist.md\`, or whole docs; <review_guide> already holds the repo's review rules. Check two things: (1) each fix from the previous round resolves its defect without introducing a regression, and (2) no new critical or realistic major defect was introduced by these changes (including any cheapest road to green, and any security defect reachable from untrusted input or an unauthorized caller). Treat unchanged code from earlier rounds as already reviewed unless the new lines break an invariant there. Zero findings is the expected result once fixes are sound.
 
 ${FINDING_RULES}`;
 
@@ -1095,7 +1095,8 @@ async function brief(round: number, fast = false): Promise<{ text: string; judge
   ];
   if (fast)
     text.push(`Mode: fast — write \`"mode": "fast"\` in verify-${round}.json. Run only the assigned fast checks (compile, static checks, focused unit tests); skip heavy integration/E2E suites and live stack scenarios (those run once after reviews converge).`);
-  else text.push(LIVE_SCENARIOS_BRIEF_LINE);
+  else
+    text.push(`${LIVE_SCENARIOS_BRIEF_LINE}\nDo not open \`review-round/SKILL.md\`, \`backend/README.md\`, or whole UAT/doc files; use only the exact slot/port/auth commands and recipe section listed below.`);
   if (existsSync(`${roundDir}/base`))
     text.push(`Base: ${(await Bun.file(`${roundDir}/base`).text()).trim()} (the merge-base), for the base run of a check that fails after its rerun.`);
   const diff = await roundNumstat(dir, String(round), current);
@@ -1208,7 +1209,24 @@ async function execCheck(round: number, base: boolean, words: string[], override
   const gradleLock = /(^|[\s;&|(/])(gradlew|(?:scripts\/)?gates\.sh|(?:scripts\/)?e2e-run\.sh|(?:scripts\/)?e2e-shards\.sh)\b/.test(command) && Bun.which("flock")
     ? ["flock", `${(await $`git rev-parse --absolute-git-dir`.cwd(cwd).text()).trim()}/gradle.lock`]
     : [];
-  const child = Bun.spawn([...gradleLock, ...shell], { cwd, env: process.env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  // Cap concurrent heavy Gradle/Cargo/Cucumber suites across all worktrees to avoid CPU/IO thrashing (default 2).
+  const isHeavy = /(?:(?:scripts\/)?gates\.sh(?![^\n]*(?:--dry-run|--staged-mechanical))|\bpostgresTest\b|(?:scripts\/)?e2e-(?:run|shards)\.sh|\bcucumber\b)/i.test(command);
+  let heavyLock: string[] = [];
+  if (isHeavy && Bun.which("flock")) {
+    const commonDir = (await $`git rev-parse --path-format=absolute --git-common-dir`.cwd(cwd).text()).trim();
+    const maxSlots = Math.max(1, Number(process.env.GATE_MAX_HEAVY_JOBS) || 2);
+    let chosen = `${commonDir}/heavy-gradle-slot-${process.pid % maxSlots}.lock`;
+    for (let s = 0; s < maxSlots; s++) {
+      const candidate = `${commonDir}/heavy-gradle-slot-${s}.lock`;
+      const probe = Bun.spawnSync(["flock", "-n", candidate, "true"]);
+      if (probe.exitCode === 0) {
+        chosen = candidate;
+        break;
+      }
+    }
+    heavyLock = ["flock", chosen];
+  }
+  const child = Bun.spawn([...heavyLock, ...gradleLock, ...shell], { cwd, env: process.env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   const log = Bun.file(record.log).writer();
   const pump = async (stream: ReadableStream<Uint8Array>, out: NodeJS.WriteStream) => {
     for await (const chunk of stream) {
@@ -1229,9 +1247,31 @@ async function execCheck(round: number, base: boolean, words: string[], override
   return exit;
 }
 
+// Rejects heavy integration/E2E/full-check suites from `verify-fast`: fast mode runs only compile, static checks,
+// linters, formatters, and focused unit tests (< ~45s), leaving heavy suites for the single final full verification.
+export function verifyFastProblem(command: string): string | undefined {
+  if (/(?:scripts\/)?gates\.sh\b/.test(command) && !/--(?:dry-run|staged-mechanical)\b/.test(command))
+    return "verify-fast forbids gates.sh (run gates.sh once in full verification; only --dry-run / --staged-mechanical is fast)";
+  // Strip Gradle excluded tasks (`-x postgresTest`, `-x cucumber`) before checking for heavy tasks.
+  const active = command.replace(/(?:^|\s)-x\s+\S+/g, "");
+  if (/\bpostgresTest\b/.test(active))
+    return "verify-fast forbids postgresTest (run postgresTest in full verification)";
+  if (/(?:scripts\/)?e2e-(?:run|shards)\.sh\b|\bcucumber\b|\bplaywright\s+test\b/i.test(active))
+    return "verify-fast forbids Cucumber/Playwright/E2E suites (run them in full verification)";
+  if (/\bgradlew\b/.test(command) && /:check\b/.test(command) && !/-x\s+test\b/.test(command))
+    return "verify-fast forbids Gradle :check without `-x test` (use spotlessCheck/static checks + focused `:module:test --tests ...`)";
+  if (/\bgradlew\b/.test(command) && /:integration-tests:test\b/.test(active))
+    return "verify-fast forbids :integration-tests:test (run integration tests once in full verification)";
+  return undefined;
+}
+
 // Runs fast checks deterministically in the conductor shell, writes verify-N.json (mode "fast"), and prints the outcome.
 async function verifyFast(round: number, commands: string[]): Promise<string> {
   if (commands.length === 0) throw new Error("usage: gate.ts verify-fast <round number> -- <cmd1> [<cmd2> ...]");
+  for (const cmd of commands) {
+    const problem = verifyFastProblem(cmd);
+    if (problem) throw new Error(`${problem}: ${cmd}`);
+  }
   const dir = await stateDir();
   const cwd = await toplevel();
   const head = (await $`git rev-parse HEAD`.cwd(cwd).text()).trim();
