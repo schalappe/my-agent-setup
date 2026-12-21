@@ -37,6 +37,16 @@ export function checkCommand(cmd: string, mode: "conductor" | "worker"): string 
     return "Blocked: never use sleep/nohup polling loops. Use Bash(run_in_background: true) + t3_background_wait (or end turn), or watch_pull_request for PR checks.";
   }
 
+  // 2b. Never mask exit codes of gate.ts, gates.sh, e2e-run.sh, or ./gradlew by piping to tail/head/cut without pipefail.
+  if (!/(?:^|[\s;&(])set\s+-[a-zA-Z]*o\s+pipefail\b/.test(trimmed)) {
+    const guarded = /(?:(?:\b|\$)(?:gate\.ts|gate)\s+(?:verify-fast|exec)\b|(?:scripts\/)?gates\.sh\b|(?:scripts\/)?e2e-(?:run|shards)\.sh\b|\b(?:\.\/)?gradlew\b)/;
+    for (const stmt of trimmed.split(/\s*(?:;|\n)\s*/)) {
+      if (guarded.test(stmt) && /\|\s*(?:tail|head|cut)\b/.test(stmt)) {
+        return "Blocked: piping gate.ts / gates.sh / e2e-run.sh / ./gradlew to tail/head/cut without `set -o pipefail` masks non-zero exit codes as 0. Drop the pipe (gate.ts already logs to exec-<k>.log) or prefix with `set -o pipefail;`.";
+      }
+    }
+  }
+
   if (mode !== "worker") return null;
 
   // 3. Worker-only: block inline python3 file-editing heredocs / -c open/write_text.

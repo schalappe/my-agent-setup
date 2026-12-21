@@ -1170,9 +1170,59 @@ function claimRecord(execDir: string, record: ExecRecord & { started: string }):
   }
 }
 
+// Strips Gradle task exclusions (`-x postgresTest`, `-x cucumber`) before classifying a command as heavy.
+export function isHeavyCommand(command: string): boolean {
+  const active = command.replace(/(?:^|\s)-x\s+\S+/g, "");
+  return /(?:(?:scripts\/)?gates\.sh(?![^\n]*(?:--dry-run|--staged-mechanical))|\bpostgresTest\b|(?:scripts\/)?e2e-(?:run|shards)\.sh|\bcucumber\b)/i.test(
+    active,
+  );
+}
+
+function positiveEnvSeconds(name: string, fallbackSeconds: number, minutesName?: string): number {
+  const rawSec = process.env[name];
+  if (rawSec !== undefined && rawSec !== "") {
+    const parsed = Number(rawSec);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  if (minutesName) {
+    const rawMin = process.env[minutesName];
+    if (rawMin !== undefined && rawMin !== "") {
+      const parsed = Number(rawMin);
+      if (Number.isFinite(parsed) && parsed > 0) return parsed * 60;
+    }
+  }
+  return fallbackSeconds;
+}
+
+function describeLockHolders(lockPaths: string[]): string {
+  const fuser = Bun.which("fuser");
+  if (!fuser) return "";
+  const lines: string[] = [];
+  for (const lockPath of lockPaths) {
+    if (!existsSync(lockPath)) continue;
+    const res = Bun.spawnSync([fuser, lockPath], { stdout: "pipe", stderr: "pipe" });
+    const pids = `${res.stdout.toString()} ${res.stderr.toString()}`
+      .split(/\s+/)
+      .map((s) => s.replace(/[^0-9]/g, ""))
+      .filter((s) => s.length > 0 && Number(s) !== process.pid);
+    if (pids.length === 0) continue;
+    const unique = [...new Set(pids)];
+    const ps = Bun.spawnSync(["ps", "-o", "pid=,etime=,args=", "-p", unique.join(",")], { stdout: "pipe", stderr: "pipe" });
+    const details = ps.stdout.toString().trim().split("\n").map((l) => l.trim().slice(0, 180)).filter(Boolean);
+    lines.push(`${lockPath}: ${details.length > 0 ? details.join(" | ") : `PIDs ${unique.join(",")}`}`);
+  }
+  return lines.join("\n");
+}
+
 // Runs one check and records what the gate itself observed. The record exists from the start without `exit`, so a
 // check still running, or killed with its exec process, never reads as a result.
-async function execCheck(round: number, base: boolean, words: string[], overrideCwd?: string): Promise<number> {
+async function execCheck(
+  round: number,
+  base: boolean,
+  words: string[],
+  overrideCwd?: string,
+  opts: { skipHeavyLock?: boolean; fast?: boolean } = {},
+): Promise<number> {
   const command = words.join(" ");
   if (!command) throw new Error("usage: gate.ts exec <round> [--base] -- <command>");
   const dir = await stateDir();
@@ -1206,38 +1256,144 @@ async function execCheck(round: number, base: boolean, words: string[], override
   process.stderr.on("error", () => {});
   const began = performance.now();
   const shell = [process.env.SHELL || "/bin/sh", "-c", command];
-  const gradleLock = /(^|[\s;&|(/])(gradlew|(?:scripts\/)?gates\.sh|(?:scripts\/)?e2e-run\.sh|(?:scripts\/)?e2e-shards\.sh)\b/.test(command) && Bun.which("flock")
-    ? ["flock", `${(await $`git rev-parse --absolute-git-dir`.cwd(cwd).text()).trim()}/gradle.lock`]
+  const hasFlock = Boolean(Bun.which("flock"));
+  const lockWaitSec = positiveEnvSeconds("GATE_LOCK_WAIT_SECONDS", 20 * 60, "GATE_LOCK_WAIT_MINUTES");
+  const execTimeoutSec = positiveEnvSeconds("GATE_EXEC_TIMEOUT_SECONDS", opts.fast ? 15 * 60 : 45 * 60);
+  const silenceTimeoutSec = positiveEnvSeconds("GATE_SILENCE_TIMEOUT_SECONDS", opts.fast ? 10 * 60 : 20 * 60);
+
+  const needsGradleLock =
+    hasFlock && /(^|[\s;&|(/])(gradlew|(?:scripts\/)?gates\.sh|(?:scripts\/)?e2e-run\.sh|(?:scripts\/)?e2e-shards\.sh)\b/.test(command);
+  const gradleLockPath = needsGradleLock ? `${(await $`git rev-parse --absolute-git-dir`.cwd(cwd).text()).trim()}/gradle.lock` : "";
+  const gradleLock = needsGradleLock ? ["flock", "-o", "-E", "124", "-w", String(Math.ceil(lockWaitSec)), gradleLockPath] : [];
+
+  // Share one heavy-build slot pool with backend/scripts/gates.sh and e2e-run.sh so nested or parallel runs never
+  // double-lock or pin to a single busy slot.
+  const needsHeavyLock = hasFlock && !opts.skipHeavyLock && !process.env.KARI_GATES_SLOT_HELD && isHeavyCommand(command);
+  const lockDir = process.env.KARI_GATES_LOCK_DIR || "/tmp/kari-gates-locks";
+  const maxSlots = Math.max(1, Number(process.env.GATE_MAX_HEAVY_JOBS || process.env.KARI_GATES_MAX_CONCURRENT) || 2);
+  const heavyCandidates = needsHeavyLock
+    ? Array.from({ length: maxSlots }, (_, s) => `${lockDir}/slot-${s}.lock`)
     : [];
-  // Cap concurrent heavy Gradle/Cargo/Cucumber suites across all worktrees to avoid CPU/IO thrashing (default 2).
-  const isHeavy = /(?:(?:scripts\/)?gates\.sh(?![^\n]*(?:--dry-run|--staged-mechanical))|\bpostgresTest\b|(?:scripts\/)?e2e-(?:run|shards)\.sh|\bcucumber\b)/i.test(command);
-  let heavyLock: string[] = [];
-  if (isHeavy && Bun.which("flock")) {
-    const commonDir = (await $`git rev-parse --path-format=absolute --git-common-dir`.cwd(cwd).text()).trim();
-    const maxSlots = Math.max(1, Number(process.env.GATE_MAX_HEAVY_JOBS) || 2);
-    let chosen = `${commonDir}/heavy-gradle-slot-${process.pid % maxSlots}.lock`;
-    for (let s = 0; s < maxSlots; s++) {
-      const candidate = `${commonDir}/heavy-gradle-slot-${s}.lock`;
-      const probe = Bun.spawnSync(["flock", "-n", candidate, "true"]);
-      if (probe.exitCode === 0) {
-        chosen = candidate;
-        break;
-      }
-    }
-    heavyLock = ["flock", chosen];
-  }
-  const child = Bun.spawn([...heavyLock, ...gradleLock, ...shell], { cwd, env: process.env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  if (needsHeavyLock) mkdirSync(lockDir, { recursive: true });
+
   const log = Bun.file(record.log).writer();
-  const pump = async (stream: ReadableStream<Uint8Array>, out: NodeJS.WriteStream) => {
-    for await (const chunk of stream) {
-      log.write(chunk);
-      out.write(chunk);
-    }
+  const writeDiag = (msg: string) => {
+    const line = msg.endsWith("\n") ? msg : `${msg}\n`;
+    log.write(line);
+    process.stderr.write(line);
   };
-  await Promise.all([pump(child.stdout, process.stdout), pump(child.stderr, process.stderr), child.exited]);
+
+  let exit = 1;
+  const lockDeadline = Date.now() + lockWaitSec * 1000;
+  let announcedWait = false;
+
+  for (;;) {
+    let chosenHeavy = "";
+    if (needsHeavyLock) {
+      while (!chosenHeavy) {
+        for (const candidate of heavyCandidates) {
+          const probe = Bun.spawnSync(["flock", "-n", candidate, "true"]);
+          if (probe.exitCode === 0) {
+            chosenHeavy = candidate;
+            break;
+          }
+        }
+        if (chosenHeavy) break;
+        if (Date.now() >= lockDeadline) {
+          const holders = describeLockHolders(heavyCandidates);
+          writeDiag(
+            `gate: timed out after ${Math.round(lockWaitSec)}s waiting for a heavy build slot (${lockDir}/slot-*.lock).` +
+              (holders ? `\nLock holders:\n${holders}` : ""),
+          );
+          exit = 124;
+          break;
+        }
+        if (!announcedWait) {
+          const holders = describeLockHolders(heavyCandidates);
+          writeDiag(
+            `gate: waiting for a free heavy build slot (max ${maxSlots}, timeout ${Math.round(lockWaitSec)}s)...` +
+              (holders ? `\nCurrent holders:\n${holders}` : ""),
+          );
+          announcedWait = true;
+        }
+        const sleepMs = Math.min(3000, Math.max(50, lockDeadline - Date.now()));
+        await Bun.sleep(sleepMs);
+      }
+      if (!chosenHeavy) break;
+    }
+
+    const heavyLock = chosenHeavy ? ["flock", "-o", "-E", "200", "-n", chosenHeavy] : [];
+    const childEnv = chosenHeavy ? { ...process.env, KARI_GATES_SLOT_HELD: chosenHeavy } : process.env;
+    const spawnStarted = performance.now();
+    const child = Bun.spawn([...heavyLock, ...gradleLock, ...shell], {
+      cwd,
+      env: childEnv,
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+
+    let bytesWritten = 0;
+    let lastOutputAt = performance.now();
+    let watchdogReason = "";
+    const execTimeoutMs = execTimeoutSec * 1000;
+    const silenceTimeoutMs = silenceTimeoutSec * 1000;
+    const pollMs = Math.min(5000, Math.max(50, Math.floor(Math.min(execTimeoutMs, silenceTimeoutMs) / 4)));
+    const watchdog = setInterval(() => {
+      const now = performance.now();
+      if (now - spawnStarted >= execTimeoutMs) {
+        watchdogReason = `gate: execution timeout after ${Math.round(execTimeoutSec)}s`;
+      } else if (now - lastOutputAt >= silenceTimeoutMs) {
+        watchdogReason = `gate: silence timeout after ${Math.round(silenceTimeoutSec)}s with no output`;
+      }
+      if (watchdogReason) {
+        clearInterval(watchdog);
+        try {
+          child.kill("SIGTERM");
+        } catch {}
+        setTimeout(() => {
+          try {
+            child.kill("SIGKILL");
+          } catch {}
+        }, 2000);
+      }
+    }, pollMs);
+
+    const pump = async (stream: ReadableStream<Uint8Array>, out: NodeJS.WriteStream) => {
+      for await (const chunk of stream) {
+        bytesWritten += chunk.byteLength;
+        lastOutputAt = performance.now();
+        log.write(chunk);
+        out.write(chunk);
+      }
+    };
+    try {
+      await Promise.all([pump(child.stdout, process.stdout), pump(child.stderr, process.stderr), child.exited]);
+    } finally {
+      clearInterval(watchdog);
+    }
+
+    // Another process won the race for chosenHeavy in the window between probe and spawn: retry polling.
+    if (chosenHeavy && child.exitCode === 200 && bytesWritten === 0 && performance.now() - spawnStarted < 2000) {
+      continue;
+    }
+
+    const signal = child.signalCode ? (osConstants.signals[child.signalCode as keyof typeof osConstants.signals] ?? 0) : 0;
+    exit = watchdogReason ? 124 : (child.exitCode ?? 128 + signal);
+    if (watchdogReason) {
+      const holders = describeLockHolders([gradleLockPath, ...heavyCandidates].filter(Boolean));
+      writeDiag(watchdogReason + (holders ? `\nLock holders:\n${holders}` : ""));
+    } else if (exit === 124 && bytesWritten === 0 && gradleLockPath) {
+      const holders = describeLockHolders([gradleLockPath]);
+      writeDiag(
+        `gate: timed out after ${Math.round(lockWaitSec)}s waiting for worktree Gradle lock (${gradleLockPath}).` +
+          (holders ? `\nLock holders:\n${holders}` : ""),
+      );
+    }
+    break;
+  }
+
   await log.end();
-  const signal = child.signalCode ? (osConstants.signals[child.signalCode as keyof typeof osConstants.signals] ?? 0) : 0;
-  const exit = child.exitCode ?? 128 + signal;
   const seconds = Math.round((performance.now() - began) / 1000);
   const path = `${roundDir}/exec/${k}.json`;
   // Write then rename, so a reader never sees half a record.
@@ -1273,11 +1429,12 @@ async function verifyFast(round: number, commands: string[]): Promise<string> {
     if (problem) throw new Error(`${problem}: ${cmd}`);
   }
   const dir = await stateDir();
-  const cwd = await toplevel();
-  const head = (await $`git rev-parse HEAD`.cwd(cwd).text()).trim();
-  const currentTree = await tree(cwd);
+  const root = await toplevel();
+  const cwd = process.cwd();
+  const head = (await $`git rev-parse HEAD`.cwd(root).text()).trim();
+  const currentTree = await tree(root);
   for (const cmd of commands) {
-    await execCheck(round, false, [cmd], cwd);
+    await execCheck(round, false, [cmd], cwd, { skipHeavyLock: true, fast: true });
   }
   const records = await readExecRecords(dir, round);
   const checks: Check[] = commands.map((cmd) => {

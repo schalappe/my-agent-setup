@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { baseRunRan, buildReviewPrompt, convergedRound, describeDiff, diffBloat, diffSize, extractFailedTests, FINDING_RULES, failuresCoveredByBase, type Finding, formatReviewGuide, hotspots, judgeBatches, bundleParts, liveScenarioWarning, MAX_LIVE_SCENARIOS, pairKey, patchParts, postResumeDivergence, RE_REVIEW_TASK, readReviewGuide, reviewTask, repeatsEarlier, resumedAfter, skillChecklist, verificationChecklist, verifyFastProblem } from "./gate";
+import { baseRunRan, buildReviewPrompt, convergedRound, describeDiff, diffBloat, diffSize, extractFailedTests, FINDING_RULES, failuresCoveredByBase, type Finding, formatReviewGuide, hotspots, isHeavyCommand, judgeBatches, bundleParts, liveScenarioWarning, MAX_LIVE_SCENARIOS, pairKey, patchParts, postResumeDivergence, RE_REVIEW_TASK, readReviewGuide, reviewTask, repeatsEarlier, resumedAfter, skillChecklist, verificationChecklist, verifyFastProblem } from "./gate";
 
 test("diffSize counts hand-written lines and skips generated and binary files", () => {
   const numstat = "10\t2\tsrc/a.ts\n300\t280\tbun.lock\n-\t-\tlogo.png\n5\t0\tdocs/with\ttab.md\n";
@@ -993,3 +993,90 @@ test("verifyFastProblem rejects heavy gates/postgresTest/E2E/full check and allo
   expect(verifyFastProblem("cd backend && scripts/gates.sh --dry-run")).toBeUndefined();
   expect(verifyFastProblem("cd frontend && bun test")).toBeUndefined();
 });
+
+test("isHeavyCommand strips Gradle -x exclusions before matching heavy tasks", () => {
+  expect(
+    isHeavyCommand("cd backend && ./gradlew :fineract-loan:check -x test -x postgresTest -x cucumber -PstaticCheckModules=fineract-loan"),
+  ).toBe(false);
+  expect(isHeavyCommand("cd backend && ./scripts/gates.sh --dry-run")).toBe(false);
+  expect(isHeavyCommand("cd backend && ./scripts/gates.sh --since origin/develop")).toBe(true);
+  expect(isHeavyCommand("cd backend && ./gradlew :fineract-provider:postgresTest --rerun")).toBe(true);
+  expect(isHeavyCommand("cd backend && ./scripts/e2e-run.sh -Pcucumber.tags='@Foo'")).toBe(true);
+});
+
+test("verify-fast runs in the caller's cwd and exec enforces silence timeout", () => {
+  const { root, repo, git, mustGate } = gateRepo();
+  try {
+    mkdirSync(`${repo}/backend`, { recursive: true });
+    writeFileSync(`${repo}/backend/gradlew`, "#!/bin/sh\necho ok-from-backend\n");
+    chmodSync(`${repo}/backend/gradlew`, 0o755);
+    git("add", "backend/gradlew");
+    git("commit", "-qm", "add gradlew");
+    mustGate("prepare", "1", "--base", "main");
+
+    // Candidate 5: running verify-fast from backend/ executes `./gradlew` in backend/, not repo root.
+    const fastRes = Bun.spawnSync(["bun", `${import.meta.dir}/gate.ts`, "verify-fast", "1", "--", "./gradlew"], {
+      cwd: `${repo}/backend`,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(fastRes.exitCode).toBe(0);
+    expect(fastRes.stdout.toString().trim()).toBe("ok-from-backend\ngreen");
+
+    // Candidate 4: silence watchdog kills a hung command and exits 124 with a diagnostic.
+    const hangRes = Bun.spawnSync(["bun", `${import.meta.dir}/gate.ts`, "exec", "1", "--", "sleep 10"], {
+      cwd: repo,
+      env: { ...process.env, GATE_SILENCE_TIMEOUT_SECONDS: "1", GATE_EXEC_TIMEOUT_SECONDS: "5" },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(hangRes.exitCode).toBe(124);
+    expect(hangRes.stderr.toString()).toContain("silence timeout");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("exec closes flock FDs with -o and times out cleanly when all heavy slots are held", () => {
+  const { root, repo, git, mustGate } = gateRepo();
+  const lockDir = mkdtempSync(`${tmpdir()}/gate-heavy-`);
+  try {
+    writeFileSync(`${repo}/a.txt`, "x\n");
+    git("add", "a.txt");
+    git("commit", "-qm", "init");
+    mustGate("prepare", "1", "--base", "main");
+
+    // Candidate 1 & 3: detached child spawned under a heavy command must not keep the heavy slot locked.
+    const detachedRes = Bun.spawnSync(
+      ["bun", `${import.meta.dir}/gate.ts`, "exec", "1", "--", "echo postgresTest && setsid sleep 3 </dev/null >/dev/null 2>&1 &"],
+      {
+        cwd: repo,
+        env: { ...process.env, KARI_GATES_LOCK_DIR: lockDir, GATE_MAX_HEAVY_JOBS: "1" },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expect(detachedRes.exitCode).toBe(0);
+    const immediateProbe = Bun.spawnSync(["flock", "-n", `${lockDir}/slot-0.lock`, "true"]);
+    expect(immediateProbe.exitCode).toBe(0);
+
+    // Candidate 3 & 4: when the only heavy slot is held, exec times out with exit 124 and reports the holder.
+    const holder = Bun.spawn(["flock", `${lockDir}/slot-0.lock`, "sleep", "5"], { stdout: "ignore", stderr: "ignore" });
+    try {
+      Bun.sleepSync(150);
+      const waitRes = Bun.spawnSync(["bun", `${import.meta.dir}/gate.ts`, "exec", "1", "--", "echo postgresTest"], {
+        cwd: repo,
+        env: { ...process.env, KARI_GATES_LOCK_DIR: lockDir, GATE_MAX_HEAVY_JOBS: "1", GATE_LOCK_WAIT_SECONDS: "1" },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(waitRes.exitCode).toBe(124);
+      expect(waitRes.stderr.toString()).toContain("timed out after 1s waiting for a heavy build slot");
+    } finally {
+      holder.kill();
+    }
+  } finally {
+    rmSync(lockDir, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 30_000);
