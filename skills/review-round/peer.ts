@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Runs one headless peer agent through the native Codex or Claude Code CLI, using its own login.
-// The roles are fixed: Claude Opus 5.5 writes all code and fixes; GPT-6.2 Sol reviews code,
+// The roles are fixed: Claude Opus 5.6 writes all code and fixes; GPT-6.2 Sol reviews code,
 // plans and tickets, verifies, and judges same-defect pairs. No peer runs above
 // medium: the Effort type is the cap.
 //
