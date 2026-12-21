@@ -16,7 +16,7 @@ Verify → review → fix rounds on a PR (e.g. `/review-round #42 5`). The skill
 
 ## Preflight (once)
 
-- **Conductor model**: if you are running on Opus 5.5, stop immediately and tell the user to switch the conductor thread to Claude Sonnet 5.5 (`medium`) or GPT-6.2 Sol (`low`).
+- **Conductor model**: if you are running on a Claude model (Opus or Sonnet), stop immediately and tell the user to switch the conductor thread to GPT-6.2 Sol (`low`).
 - **PR & branch**:
   - `#N` given: `gh pr view <N> --json number,state,headRefName,isCrossRepository`. Stop if `state != OPEN` or `isCrossRepository == true`. `branch = headRefName`.
   - No `#N`: `branch = $(git branch --show-current)`, resolve PR via `gh pr view "$branch" --json number` (stop if missing).
