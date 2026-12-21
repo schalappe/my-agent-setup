@@ -75,6 +75,7 @@ async function command(access: Access, model: string, effort: Effort, schemaPath
       "--output-format", "stream-json", "--verbose", "--no-session-persistence",
       "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
       "--disable-slash-commands", "--autocompact", "120k",
+      "--settings", '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"100"}}',
       "--max-turns", String(turnCap),
       ...(access === "read"
         ? ["--permission-mode", "plan", "--tools", "Read,Grep,Glob"]
