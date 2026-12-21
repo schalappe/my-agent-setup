@@ -25,18 +25,9 @@ export const REVIEW_PEER = { model: "gpt-6.2-sol", effort: "medium" as Effort };
 export const SAME_DEFECT_PEER = { model: "gpt-6.2-sol", effort: "medium" as Effort };
 
 const CLAUDE_TOOL_HYGIENE_PROMPT =
-  "Use native Read (with line ranges), Grep, Glob, Edit, and Write for all file inspection, search, and editing; use Bash only for builds, tests, git, and CLIs—never cat/sed/head/nl/rg/python3 file loops. You are already running inside the target worktree; omit redundant `cd` prefixes. Redirect Gradle/test output to a log file and inspect only failures (`grep -n -C 5 'FAILURE\\|AssertionError' <log> | head -n 80` or `tail -n 60 <log>`); never Read a whole build log, large fixture, or PDF into context. Never disable the Gradle daemon (`-Dorg.gradle.daemon=false`).";
+  "Use native Read (with offset/limit <= 300 on large files), Grep (never git grep), Glob, Edit, and Write for all file inspection, search, and editing; use Bash only for builds, tests, git, and CLIs—never cat/sed/head/nl/rg/git grep/python3 file loops. You are already running inside the target worktree; omit redundant `cd` prefixes. Redirect Gradle/test output to a log file and inspect only failures (`grep -n -C 5 'FAILURE\\|AssertionError' <log> | head -n 80` or `tail -n 60 <log>`); never Read a whole build log, tool-results file, large fixture, or PDF into context. Never disable the Gradle daemon (`-Dorg.gradle.daemon=false`).";
 
-const BASH_GUARD_SETTINGS = JSON.stringify({
-  hooks: {
-    PreToolUse: [
-      {
-        matcher: "Bash",
-        hooks: [{ type: "command", command: `PEER_BASH_GUARD_MODE=worker bun ${join(import.meta.dir, "bash-guard.ts")}` }],
-      },
-    ],
-  },
-});
+const DEFAULT_MAX_TURNS: Record<Access, number> = { read: 30, shell: 75, full: 75 };
 
 export function engineForModel(model: string): Engine {
   return /^(claude-|opus$|sonnet$|haiku$)/.test(model) ? "claude" : "codex";
@@ -78,16 +69,18 @@ function parseArgs(argv: string[]): Options {
 async function command(access: Access, model: string, effort: Effort, schemaPath?: string, addDirs: string[] = [], maxTurns?: number): Promise<string[]> {
   if (engineForModel(model) === "claude") {
     const schema = schemaPath ? await readFile(schemaPath, "utf8") : undefined;
+    const turnCap = maxTurns ?? DEFAULT_MAX_TURNS[access];
     return [
       "claude", "-p", "--model", model, "--effort", effort,
       "--output-format", "stream-json", "--verbose", "--no-session-persistence",
       "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
-      ...(maxTurns ? ["--max-turns", String(maxTurns)] : []),
+      "--disable-slash-commands", "--autocompact", "120k",
+      "--max-turns", String(turnCap),
       ...(access === "read"
         ? ["--permission-mode", "plan", "--tools", "Read,Grep,Glob"]
         : access === "shell"
-          ? ["--dangerously-skip-permissions", "--tools", "Read,Grep,Glob,Bash", "--append-system-prompt", CLAUDE_TOOL_HYGIENE_PROMPT, "--settings", BASH_GUARD_SETTINGS]
-          : ["--dangerously-skip-permissions", "--append-system-prompt", CLAUDE_TOOL_HYGIENE_PROMPT, "--settings", BASH_GUARD_SETTINGS]),
+          ? ["--dangerously-skip-permissions", "--tools", "Read,Grep,Glob,Bash", "--append-system-prompt", CLAUDE_TOOL_HYGIENE_PROMPT]
+          : ["--dangerously-skip-permissions", "--tools", "Read,Grep,Glob,Edit,Write,Bash", "--append-system-prompt", CLAUDE_TOOL_HYGIENE_PROMPT]),
       ...addDirs.flatMap((dir) => ["--add-dir", dir]),
       ...(schema ? ["--json-schema", schema] : []),
     ];
@@ -122,7 +115,7 @@ export async function runPeer(
     env: {
       ...process.env,
       PEER_BASH_GUARD_MODE: "worker",
-      CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: process.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE ?? "35",
+      ENABLE_CLAUDEAI_MCP_SERVERS: "false",
     },
     stdin: new Blob([prompt]),
     stdout: Bun.file(traceFile),
