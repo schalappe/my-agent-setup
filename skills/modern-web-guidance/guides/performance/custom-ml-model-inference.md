@@ -3,7 +3,7 @@
 Running your own model weights in the browser keeps user data on the device and removes server inference costs. Use this guide when your app ships its own model or model layers, such as a classifier head on top of embeddings, a small vision or audio model, or a custom neural network layer.
 
 > [!NOTE]
-> If a browser-provided model covers the task and your users are on devices with browsers that support them, you don't need to ship weights. For summarizing, translating, detecting languages, or general prompting, see `summarizer` (via `npx -y modern-web-guidance@latest retrieve "summarizer"`), `translator` (via `npx -y modern-web-guidance@latest retrieve "translator"`), `language-detection` (via `npx -y modern-web-guidance@latest retrieve "language-detection"`), and `language-model` (via `npx -y modern-web-guidance@latest retrieve "language-model"`). For general-purpose GPU math that isn't a neural network, see `data-parallel-computation` (via `npx -y modern-web-guidance@latest retrieve "data-parallel-computation"`).
+> If a browser-provided model covers the task and your users are on devices with browsers that support them, you don't need to ship weights. For summarizing, translating, detecting languages, or general prompting, see `summarizer` (via `bunx modern-web-guidance@1.0.5 retrieve "summarizer"`), `translator` (via `bunx modern-web-guidance@1.0.5 retrieve "translator"`), `language-detection` (via `bunx modern-web-guidance@1.0.5 retrieve "language-detection"`), and `language-model` (via `bunx modern-web-guidance@1.0.5 retrieve "language-model"`). For general-purpose GPU math that isn't a neural network, see `data-parallel-computation` (via `bunx modern-web-guidance@1.0.5 retrieve "data-parallel-computation"`).
 
 ## Choose how to run the model
 

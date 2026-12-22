@@ -7,7 +7,7 @@ Three-axis review of `git diff <fixed-point>...HEAD` through parallel peers ([mo
 
 - **Standards**: conformance to documented repo standards + Fowler smell baseline ([smells.md](smells.md)).
 - **Spec**: faithful implementation of the originating issue/spec (missing requirements, scope creep, wrong behavior).
-- **Correctness**: callers, states, failure paths (optional mutation check only when requested or on critical financial/auth state machines).
+- **Correctness**: callers, states, failure paths (plus a mutation check by Main, only when requested or on critical financial/auth state machines).
 
 If no issue tracker is configured, tell the user to run `/setup-repo`.
 
@@ -26,16 +26,16 @@ Build one diff command (`git diff <fixed-point>...HEAD`) excluding generated fil
 
 ### 3. Spawn the axes in parallel
 
-Write `standards.prompt`, `spec.prompt`, and `correctness.prompt` in `d=$(mktemp -d)` (save fetched spec beside them). Every prompt includes: diff command, commit list, excluded generated paths, gate results/evidence, and the ending rule: *"Report only realistic, actionable findings after reproducing them (command + output) or citing code (file, line, quoted lines). Keep each finding to a few lines. Label each finding **Blocking** (breaks the PR goal, security hole, data loss, or crash on a plausible production path) or **Non-blocking** (unlikely/theoretical edge case, baseline smell, or polish)."*
+Write `standards.prompt`, `spec.prompt`, and `correctness.prompt` in `d=$(mktemp -d)` (save the fetched spec beside them, and the changelog of each bumped dependency: peers are read-only and have no network). Every prompt includes: diff command, commit list, excluded generated paths, gate results/evidence, and the ending rule: *"Report only realistic, actionable findings after reproducing them (command + output) or citing code (file, line, quoted lines). Keep each finding to a few lines. Label each finding **Blocking** (breaks the PR goal, security hole, data loss, or crash on a plausible production path) or **Non-blocking** (unlikely/theoretical edge case, baseline smell, or polish)."*
 
 - **Standards**: append `~/.agents/skills/branch-review/smells.md` + standards-file list. Ask for (a) documented-standard breaches citing file + rule, and (b) baseline smells quoting the hunk (repo overrides baseline; skip tool-enforced checks; baseline smells are always Non-blocking).
 - **Spec**: spec path/contents. Ask for missing/partial requirements, scope creep, and wrong implementations, quoting the spec line.
-- **Correctness**: spec path/contents (when present). Ask to check callers outside the diff (`git grep`), UI/read states (loading, empty, error, refused, forbidden), write failure paths (validation, partial success, retry, concurrency), and dependency-bump changelogs/lockfiles on realistic production paths. Run condition-inversion mutations in a throwaway worktree of `HEAD` (removing it after) only when explicitly requested or when the diff alters critical financial/auth state-machine invariants. Zero findings is valid.
+- **Correctness**: spec path/contents (when present). Ask to check callers outside the diff (`git grep`), UI/read states (loading, empty, error, refused, forbidden), write failure paths (validation, partial success, retry, concurrency), and dependency-bump changelogs/lockfiles on realistic production paths. Zero findings is valid.
 
 Dispatch in parallel via headless `peer.ts` everywhere, including under T3 Code ([harness.md](../review-round/harness.md#harness-operations)):
 ```bash
 for axis in standards spec correctness; do
-  bun ~/.agents/skills/review-round/peer.ts --model gpt-6.2-sol --effort medium --access shell --add-dir "$d" --trace "$d/$axis.jsonl" \
+  bun ~/.agents/skills/review-round/peer.ts --model gpt-6.2-sol --effort medium --access read --add-dir "$d" --trace "$d/$axis.jsonl" \
     < "$d/$axis.prompt" 2> "$d/$axis.log" > "$d/$axis.json" &
 done
 wait
@@ -43,6 +43,10 @@ wait
 Read `jq -r .result "$d/<axis>.json"` and print `.tool_calls` + `.opened`. Rerun once if missing, `.is_error`, or `.tool_calls == 0`, then report failed. Never write an axis's report yourself.
 Fallback under T3 Code (only if `peer.ts` cannot run): `delegate_task` (`mode: "async"`) per axis on the Sol route (`reasoningEffort: "medium"`), reading `$d/<axis>.prompt` from repo root without editing tracked files. If an axis fails or `t3_thread_read(view: "activity")` shows 0 tool calls, rerun once then report failed.
 
-### 4. Aggregate
+### 4. Mutation check
+
+Only when explicitly requested or when the diff alters critical financial/auth state-machine invariants: run condition-inversion mutations yourself in a throwaway worktree of `HEAD`, remove it after, and add each surviving mutant to the Correctness findings.
+
+### 5. Aggregate
 
 Present each report verbatim (or lightly cleaned) under `## Standards`, `## Spec`, and `## Correctness`—never merge or rerank across axes so one passing axis never masks another failing one. End with a one-line summary: counts per axis, worst issue within each axis, and any missing/failing gate.

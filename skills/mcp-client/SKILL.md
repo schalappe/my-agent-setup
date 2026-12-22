@@ -40,6 +40,7 @@ Image content is decoded into a temporary directory. The command prints each sav
 
 ## Notes
 
+- A server receives only basic variables (`HOME`, `PATH`, `LANG`...) plus its `env` block. When it fails for a missing token, declare the token there as `"NAME": "${NAME}"`; `${NAME:-default}` also works. An unset variable without a default stops the run.
 - Each call restarts the server (a few seconds overhead); batch what you need per call when the tool supports it.
 - `MCP_TIMEOUT` (seconds, default 60) caps each invocation.
 - `MCP_PROBE_TIMEOUT` (seconds, default 10) is how long a server may stay silent on `server/discover` before it is treated as an older one.

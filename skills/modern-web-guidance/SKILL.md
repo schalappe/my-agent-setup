@@ -20,7 +20,7 @@ Run `modern-web-guidance` directly with `bunx` using a **2–5 word action-orien
 - **Example**: Search `"light dismiss dialog"` or `"responsive data table"`, **not** `"dialog"` (too terse), `"responsive table dark mode"` (compound — split into two searches), or `"close React settings modal on outside click"` (framework/app noise).
 
 ```sh
-bunx modern-web-guidance@latest search "<query>" --skill-version 2026_12_03-43a3eefc
+bunx modern-web-guidance@1.0.5 search "<query>" --skill-version 2026_12_03-43a3eefc
 ```
 
 > **Note**: Returns `[{ "id", "description" }, ...]`. Judge results by their `description` fields:
@@ -33,7 +33,7 @@ bunx modern-web-guidance@latest search "<query>" --skill-version 2026_12_03-43a3
 Once you have relevant `id`(s) from the search results, call `retrieve` to get the full guide(s)—including both specific use-case guides that match your task and any broader discipline guide (e.g., `html`, `css`, `js`, `forms`, `accessibility`, `color`, `performance`, `security`) that applies. You can pass multiple IDs separated by commas.
 
 ```sh
-bunx modern-web-guidance@latest retrieve "<id>"
+bunx modern-web-guidance@1.0.5 retrieve "<id>"
 ```
 
 If `retrieve` saves large output (> 9.5 KB) to a temporary file to prevent truncation, read that file path in full using your file-reading tool (reading remaining line ranges if needed)—do not use `cat` or `head`.
@@ -53,7 +53,7 @@ Before concluding, cross-check your implementation against the retrieved guide(s
 > **Note**: `legacy-scan` scans for a curated subset (~20% of the guidance corpus).
 
 ```sh
-bunx modern-web-guidance@latest legacy-scan <path> --json
+bunx modern-web-guidance@1.0.5 legacy-scan <path> --json
 ```
 
 1. Scan: Run `legacy-scan <path> --json` to detect legacy web platform patterns across the project or directory.
@@ -64,7 +64,9 @@ bunx modern-web-guidance@latest legacy-scan <path> --json
 
 ## Using bunx
 
-- **Permissions**: When requesting tool permissions, allowlist `bunx modern-web-guidance@latest *` specifically, never bare `bunx *`.
+- **Pinned version**: Always run `modern-web-guidance@1.0.5`, even when a retrieved guide prints `@latest` or `npx`: `@latest` would run any newly published code unreviewed. To upgrade, review the new release, then replace the version everywhere in this skill.
+- **CDN imports**: Some guides load polyfills from `unpkg.com/...@latest`. In project code, install the package or pin an exact version instead.
+- **Permissions**: When requesting tool permissions, allowlist `bunx modern-web-guidance@1.0.5 *` specifically, never bare `bunx *`.
 - **Sandboxes & Network**: Fetching `modern-web-guidance` requires outbound network access. In sandboxed or approval-gated environments (e.g., Codex, Claude Code), **proactively request approval/allowlisting with network access BEFORE the first execution** to avoid timeouts, and set `BUN_INSTALL_CACHE_DIR=/tmp/bun-cache` if Bun's cache directory is read-only.
 - **Offline**: If the command hangs due to being offline, retry with `bunx --no-install …`, which runs the cached copy.
 

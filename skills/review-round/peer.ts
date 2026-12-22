@@ -5,17 +5,17 @@
 //
 //   bun peer.ts --check [--model MODEL]
 //       runs the peer once on a one-line prompt; prints `<engine> <model>` and exits 0, or says what failed and exits 1.
-//   bun peer.ts --access read|shell|full --trace FILE [--model MODEL] [--effort LEVEL] [--max-turns N] [--schema FILE] [--add-dir DIR]... < prompt > answer.json
+//   bun peer.ts --access read|full --trace FILE [--model MODEL] [--effort LEVEL] [--max-turns N] [--schema FILE] [--add-dir DIR]... [--env NAME]... < prompt > answer.json
 //       one run from the current directory (defaults: gpt-6.2-sol, effort medium; `claude-*` runs through `claude -p`,
 //       all other models through `codex exec`). FILE receives the raw JSONL trace (the evidence trace.ts and the review
-//       gate read). Stdout gets {engine, model, is_error, result, structured_output, opened, tool_calls}.
+//       gate read). The peer sees only the variables peerEnv allows, plus each --env NAME. Stdout gets {engine, model, is_error, result, structured_output, opened, tool_calls}.
 
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Engine, readTrace, type Trace } from "./trace";
 
-export type Access = "read" | "shell" | "full";
+export type Access = "read" | "full";
 export type Effort = "low" | "medium";
 export type PeerOptions = { model?: string; effort?: Effort; maxTurns?: number };
 
@@ -26,16 +26,43 @@ export const SAME_DEFECT_PEER = { model: "claude-opus-5-6", effort: "medium" as 
 const CLAUDE_TOOL_HYGIENE_PROMPT =
   "Use native Read (with offset/limit <= 300 on large files), Grep (never git grep), Glob, Edit, and Write for all file inspection, search, and editing; use Bash only for builds, tests, git, and CLIs—never cat/sed/head/nl/rg/git grep/python3 file loops. You are already running inside the target worktree; omit redundant `cd` prefixes. Redirect Gradle/test output to a log file and inspect only failures (`grep -n -C 5 'FAILURE\\|AssertionError' <log> | head -n 80` or `tail -n 60 <log>`); never Read a whole build log, tool-results file, large fixture, or PDF into context. Never disable the Gradle daemon (`-Dorg.gradle.daemon=false`).";
 
-const DEFAULT_MAX_TURNS: Record<Access, number> = { read: 30, shell: 75, full: 75 };
+const DEFAULT_MAX_TURNS: Record<Access, number> = { read: 30, full: 75 };
+
+// A peer reads issue, PR, and comment text that anyone may have written, so it gets no inherited secret: only what a
+// shell, git, the build tools, and its own CLI login need. Anything else is an explicit --env NAME at the call.
+const PEER_ENV = new Set([
+  "HOME", "USER", "LOGNAME", "SHELL", "PATH", "PWD", "TERM", "LANG", "TZ", "TMPDIR",
+  "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
+  "SSH_AUTH_SOCK", "DBUS_SESSION_BUS_ADDRESS", // git push and gh logins
+  "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS",
+  "JAVA_HOME", "GRADLE_USER_HOME", "ANDROID_HOME", "DOCKER_HOST", "BUN_INSTALL", "CARGO_HOME", "RUSTUP_HOME",
+]);
+const PEER_ENV_PREFIXES = ["LC_", "GATE_", "KARI_"];
+const ENGINE_ENV: Record<Engine, readonly string[]> = {
+  claude: ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"],
+  codex: ["CODEX_HOME", "CODEX_API_KEY", "OPENAI_API_KEY"],
+};
+
+export function peerEnv(engine: Engine, source: Record<string, string | undefined>, extra: readonly string[] = []): Record<string, string> {
+  const missing = extra.filter((name) => source[name] === undefined);
+  if (missing.length > 0) throw new Error(`--env ${missing.join(", ")}: not set`);
+  const env: Record<string, string> = {};
+  for (const [name, value] of Object.entries(source)) {
+    if (value === undefined) continue;
+    const allowed = PEER_ENV.has(name) || PEER_ENV_PREFIXES.some((prefix) => name.startsWith(prefix));
+    if (allowed || ENGINE_ENV[engine].includes(name) || extra.includes(name)) env[name] = value;
+  }
+  return { ...env, PEER_BASH_GUARD_MODE: "worker", ENABLE_CLAUDEAI_MCP_SERVERS: "false" };
+}
 
 export function engineForModel(model: string): Engine {
   return /^(claude-|opus$|sonnet$|haiku$)/.test(model) ? "claude" : "codex";
 }
 
-type Options = { check: boolean; access?: Access; trace?: string; model: string; effort: Effort; maxTurns?: number; schema?: string; addDirs: string[] };
+type Options = { check: boolean; access?: Access; trace?: string; model: string; effort: Effort; maxTurns?: number; schema?: string; addDirs: string[]; env: string[] };
 
 function parseArgs(argv: string[]): Options {
-  const options: Options = { check: false, model: REVIEW_PEER.model, effort: REVIEW_PEER.effort, addDirs: [] };
+  const options: Options = { check: false, model: REVIEW_PEER.model, effort: REVIEW_PEER.effort, addDirs: [], env: [] };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
     const value = () => {
@@ -55,11 +82,12 @@ function parseArgs(argv: string[]): Options {
     }
     else if (flag === "--schema") options.schema = value();
     else if (flag === "--add-dir") options.addDirs.push(value());
+    else if (flag === "--env") options.env.push(value());
     else throw new Error(`unknown argument ${flag}`);
   }
   if (!EFFORTS.includes(options.effort)) throw new Error(`--effort must be one of ${EFFORTS.join(", ")}`);
   if (!options.check) {
-    if (!["read", "shell", "full"].includes(options.access ?? "")) throw new Error("--access must be read, shell, or full");
+    if (!["read", "full"].includes(options.access ?? "")) throw new Error("--access must be read or full");
     if (!options.trace) throw new Error("--trace FILE is required");
   }
   return options;
@@ -78,9 +106,7 @@ async function command(access: Access, model: string, effort: Effort, schemaPath
       "--max-turns", String(turnCap),
       ...(access === "read"
         ? ["--permission-mode", "plan", "--tools", "Read,Grep,Glob"]
-        : access === "shell"
-          ? ["--dangerously-skip-permissions", "--tools", "Read,Grep,Glob,Bash", "--append-system-prompt", CLAUDE_TOOL_HYGIENE_PROMPT]
-          : ["--dangerously-skip-permissions", "--tools", "Read,Grep,Glob,Edit,Write,Bash", "--append-system-prompt", CLAUDE_TOOL_HYGIENE_PROMPT]),
+        : ["--dangerously-skip-permissions", "--tools", "Read,Grep,Glob,Edit,Write,Bash", "--append-system-prompt", CLAUDE_TOOL_HYGIENE_PROMPT]),
       ...addDirs.flatMap((dir) => ["--add-dir", dir]),
       ...(schema ? ["--json-schema", schema] : []),
     ];
@@ -104,6 +130,7 @@ export async function runPeer(
   cwd?: string,
   peer: PeerOptions = {},
   addDirs: string[] = [],
+  extraEnv: string[] = [],
 ): Promise<{ exit: number; trace: Trace }> {
   const model = peer.model ?? REVIEW_PEER.model;
   const effort = peer.effort ?? REVIEW_PEER.effort;
@@ -112,11 +139,7 @@ export async function runPeer(
   await rm(traceFile, { force: true });
   const child = Bun.spawn(await command(access, model, effort, schemaPath, addDirs, peer.maxTurns), {
     cwd,
-    env: {
-      ...process.env,
-      PEER_BASH_GUARD_MODE: "worker",
-      ENABLE_CLAUDEAI_MCP_SERVERS: "false",
-    },
+    env: peerEnv(engineForModel(model), process.env, extraEnv),
     stdin: new Blob([prompt]),
     stdout: Bun.file(traceFile),
     stderr: "inherit",
@@ -152,7 +175,7 @@ if (import.meta.main) {
         model: options.model,
         effort: options.effort,
         maxTurns: options.maxTurns,
-      }, options.addDirs);
+      }, options.addDirs, options.env);
       console.log(
         JSON.stringify({
           engine: engineForModel(options.model),

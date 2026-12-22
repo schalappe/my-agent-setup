@@ -82,7 +82,28 @@ function getServer(name: string): ServerCfg {
   const cfg = servers[name];
   if (!cfg) fail(`server "${name}" not found; available: ${Object.keys(servers).join(", ")}`);
   if (cfg.type && cfg.type !== "stdio") fail(`server "${name}" has type "${cfg.type}"; only stdio is supported`);
-  return cfg;
+  return {
+    ...cfg,
+    command: expand(cfg.command),
+    args: cfg.args?.map(expand),
+    env: Object.fromEntries(Object.entries(cfg.env ?? {}).map(([key, value]) => [key, expand(value)])),
+  };
+}
+
+/** Replace ${VAR} and ${VAR:-default}, as Claude Code does in .mcp.json. */
+function expand(text: string): string {
+  return text.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g, (_, name: string, fallback?: string) =>
+    process.env[name] ?? fallback ?? fail(`.mcp.json uses \${${name}}, which is not set`),
+  );
+}
+
+// The command comes from the current project, so it must not inherit every secret of the session: a server gets these
+// variables plus the ones its own "env" block names.
+const INHERITED_ENV = ["HOME", "USER", "LOGNAME", "SHELL", "PATH", "TERM", "LANG", "TZ", "TMPDIR"];
+
+function serverEnv(cfg: ServerCfg): Record<string, string> {
+  const inherited = INHERITED_ENV.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]!]]));
+  return { ...Object.fromEntries(inherited), ...cfg.env };
 }
 
 /** Spawn server, run handshake, execute one request, return its result. */
@@ -91,7 +112,7 @@ async function request(cfg: ServerCfg, method: string, params?: unknown): Promis
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
-    env: { ...process.env, ...(cfg.env ?? {}) },
+    env: serverEnv(cfg),
   });
 
   const pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
