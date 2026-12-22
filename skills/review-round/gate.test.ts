@@ -1040,15 +1040,17 @@ test("verify-fast runs in the caller's cwd and exec enforces silence timeout", (
 test("exec closes flock FDs with -o and times out cleanly when all heavy slots are held", () => {
   const { root, repo, git, mustGate } = gateRepo();
   const lockDir = mkdtempSync(`${tmpdir()}/gate-heavy-`);
+  let backgroundPid = 0;
   try {
     writeFileSync(`${repo}/a.txt`, "x\n");
     git("add", "a.txt");
     git("commit", "-qm", "init");
     mustGate("prepare", "1", "--base", "main");
 
-    // Candidate 1 & 3: detached child spawned under a heavy command must not keep the heavy slot locked.
+    // Candidate 1 & 3: a background child that outlives a heavy command must not keep the heavy slot locked.
+    // Plain `&` works on Linux and macOS (which has no setsid) and lets the child inherit any open lock FD.
     const detachedRes = Bun.spawnSync(
-      ["bun", `${import.meta.dir}/gate.ts`, "exec", "1", "--", "echo postgresTest && setsid sleep 3 </dev/null >/dev/null 2>&1 &"],
+      ["bun", `${import.meta.dir}/gate.ts`, "exec", "1", "--", `echo postgresTest; sleep 30 </dev/null >/dev/null 2>&1 & echo $! > "${lockDir}/child.pid"`],
       {
         cwd: repo,
         env: { ...process.env, KARI_GATES_LOCK_DIR: lockDir, GATE_MAX_HEAVY_JOBS: "1" },
@@ -1057,8 +1059,12 @@ test("exec closes flock FDs with -o and times out cleanly when all heavy slots a
       },
     );
     expect(detachedRes.exitCode).toBe(0);
+    backgroundPid = Number(readFileSync(`${lockDir}/child.pid`, "utf8"));
+    expect(backgroundPid).toBeGreaterThan(0);
     const immediateProbe = Bun.spawnSync(["flock", "-n", `${lockDir}/slot-0.lock`, "true"]);
     expect(immediateProbe.exitCode).toBe(0);
+    // Throws if the child is gone: a free slot proves nothing unless the child is still running.
+    process.kill(backgroundPid, 0);
 
     // Candidate 3 & 4: when the only heavy slot is held, exec times out with exit 124 and reports the holder.
     const holder = Bun.spawn(["flock", `${lockDir}/slot-0.lock`, "sleep", "5"], { stdout: "ignore", stderr: "ignore" });
@@ -1076,6 +1082,11 @@ test("exec closes flock FDs with -o and times out cleanly when all heavy slots a
       holder.kill();
     }
   } finally {
+    if (backgroundPid > 0) {
+      try {
+        process.kill(backgroundPid);
+      } catch {} // Already exited.
+    }
     rmSync(lockDir, { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });
   }
