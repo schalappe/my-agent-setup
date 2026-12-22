@@ -1,8 +1,7 @@
 #!/usr/bin/env bun
 // Runs one headless peer agent through the native Codex or Claude Code CLI, using its own login.
-// The roles are fixed: Claude Opus 5.6 writes all code and fixes; GPT-6.2 Sol reviews code,
-// plans and tickets, verifies, and judges same-defect pairs. No peer runs above
-// medium: the Effort type is the cap.
+// The roles are fixed: Claude Opus 5.6 writes all code and fixes, verifies, and judges same-defect pairs;
+// GPT-6.2 Sol reviews code, plans and tickets. No peer runs above medium: the Effort type is the cap.
 //
 //   bun peer.ts --check [--model MODEL]
 //       runs the peer once on a one-line prompt; prints `<engine> <model>` and exits 0, or says what failed and exits 1.
@@ -22,7 +21,7 @@ export type PeerOptions = { model?: string; effort?: Effort; maxTurns?: number }
 
 export const EFFORTS: readonly Effort[] = ["low", "medium"];
 export const REVIEW_PEER = { model: "gpt-6.2-sol", effort: "medium" as Effort };
-export const SAME_DEFECT_PEER = { model: "gpt-6.2-sol", effort: "medium" as Effort };
+export const SAME_DEFECT_PEER = { model: "claude-opus-5-6", effort: "medium" as Effort };
 
 const CLAUDE_TOOL_HYGIENE_PROMPT =
   "Use native Read (with offset/limit <= 300 on large files), Grep (never git grep), Glob, Edit, and Write for all file inspection, search, and editing; use Bash only for builds, tests, git, and CLIs—never cat/sed/head/nl/rg/git grep/python3 file loops. You are already running inside the target worktree; omit redundant `cd` prefixes. Redirect Gradle/test output to a log file and inspect only failures (`grep -n -C 5 'FAILURE\\|AssertionError' <log> | head -n 80` or `tail -n 60 <log>`); never Read a whole build log, tool-results file, large fixture, or PDF into context. Never disable the Gradle daemon (`-Dorg.gradle.daemon=false`).";
