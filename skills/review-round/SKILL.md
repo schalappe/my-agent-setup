@@ -16,7 +16,6 @@ Verify → review → fix rounds on a PR (e.g. `/review-round #42 5`). The skill
 
 ## Preflight (once)
 
-- **Conductor model**: if you are running on Opus 5.6, stop immediately and tell the user to switch the conductor thread to Claude Sonnet 5.6 (`medium`) or GPT-6.2 Sol (`low`).
 - **PR & branch**:
   - `#N` given: `gh pr view <N> --json number,state,headRefName,isCrossRepository`. Stop if `state != OPEN` or `isCrossRepository == true`. `branch = headRefName`.
   - No `#N`: `branch = $(git branch --show-current)`, resolve PR via `gh pr view "$branch" --json number` (stop if missing).
@@ -25,7 +24,7 @@ Verify → review → fix rounds on a PR (e.g. `/review-round #42 5`). The skill
   - Otherwise create `wt` at the repo `AGENTS.md` worktree path (else `<main-checkout>.worktrees/<branch>`): `git fetch origin "$branch"`, then `git worktree add "$wt" "$branch" && git -C "$wt" merge --ff-only origin/"$branch"` (or `--track -b "$branch" origin/"$branch"` if no local branch). Stop if fast-forward fails.
   - Record origin: `mkdir -p "$dir"`, write `created` to `$dir/worktree-created` if created here, else `[ -f "$dir/worktree-created" ] || echo existing > "$dir/worktree-created"`.
   - Run the repo's frozen install (for git hooks) and fresh-checkout bootstrap (codegen, local env files per `AGENTS.md`) in `wt`.
-- **End & tools**: `echo <ask|stop|send|full> > "$dir/end"`. Check `command -v bun`, `bun ~/.agents/skills/review-round/peer.ts --check` (Sol reviewer and verifier through `codex exec`), `orchestrator_capabilities` under T3 (`claudeAgent` offers Opus/Sonnet; `codex` offers Sol). Under T3 Code, call `link_pull_request`.
+- **End & tools**: `echo <ask|stop|send|full> > "$dir/end"`. Check `command -v bun`, `bun ~/.agents/skills/review-round/peer.ts --check` (Sol reviewer and verifier through `codex exec`), `orchestrator_capabilities` under T3 (`claudeAgent` offers Opus; `codex` offers Sol). Under T3 Code, call `link_pull_request`.
 
 From here on, start every shell call with `cd "$wt" &&` and set `peer`, `gate`, `dir`, `N`, `p`. Pass absolute paths under `wt` to all file tools and subagents.
 
@@ -140,7 +139,7 @@ Fallback under T3 Code (only when `peer.ts` cannot run): `delegate_task` per sli
 Fix `critical` and `major` findings where `pre_existing` is false; the fixer may also fold in cheap, local `minor` findings in files it already edits (remaining `minor` and `nit` findings go to the human summary in [hand over](handover.md), with no extra round). Append `pre_existing: true` findings to `$dir/pre-existing.md` (deduped by file + title).
 
 Run one fixer via headless `peer.ts` (never `delegate_task`) with `$wt`, the PR body, merged critical/major findings, and their patch paths:
-- **Small fixes** (≤ 2 files, < 50 changed lines: tests, docs, UI polish, lint/format, snapshots): **Sonnet 5.6** (`medium`, `--max-turns 25`): `cd "$wt" && bun $peer --model claude-sonnet-5-6 --effort medium --max-turns 25 --access full --trace "$p/fix.jsonl" < "$p/fix.prompt" 2> "$p/fix.log" > "$p/fix.out.json"`.
+- **Small fixes** (≤ 2 files, < 50 changed lines: tests, docs, UI polish, lint/format, snapshots): **Opus 5.6** (`medium`, `--max-turns 25`): `cd "$wt" && bun $peer --model claude-opus-5-6 --effort medium --max-turns 25 --access full --trace "$p/fix.jsonl" < "$p/fix.prompt" 2> "$p/fix.log" > "$p/fix.out.json"`.
 - **Non-trivial fixes** (domain, engine, security, or > 2 files): **Opus 5.6** (`medium`, `--max-turns 45`): `cd "$wt" && bun $peer --model claude-opus-5-6 --effort medium --max-turns 45 --access full --trace "$p/fix.jsonl" < "$p/fix.prompt" 2> "$p/fix.log" > "$p/fix.out.json"`.
 - Pattern findings: grep and fix every instance in the repo.
 - Defects in unasked-for robustness (locks, retries, caches): prefer deleting that code over hardening it.
