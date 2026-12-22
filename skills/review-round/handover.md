@@ -10,9 +10,9 @@ Final phase of [review-round](SKILL.md) (`wt`, `dir`, `gate`, `End` as set there
 3. **PR description**: if any `round-*.json` has a non-null `commit`, run the `pr` skill on the current body to fix stale claims, apply with `gh pr edit <number> --body-file`, and report what changed.
 4. [Release the stack](SKILL.md#release-the-stack), print [decisions](SKILL.md#decisions), and repeat the last `Round N:` line verbatim in a code span.
 5. **Act on `$dir/end`**:
-   - `ask` → one grouped multiple-choice question (only applicable options): Merge (on green CI, delete branch, fast-forward main checkout; recommended if no open decision); File drafted pre-existing issues (repo category label + `needs-triage`); Remove worktree `<wt>` (only if `$dir/worktree-created` is `existing`); None.
+   - `ask` → one grouped multiple-choice question (only applicable options): Merge (on green CI, delete branch, fast-forward main checkout; recommended if no open decision); File drafted issues for known failures on base (repo category label + `needs-triage`); Remove worktree `<wt>` (only if `$dir/worktree-created` is `existing`); None.
    - `stop` → [Land](#land) up to merge; keep the worktree.
-   - `send` → if `$dir/decisions.md` exists, ask as for `ask`; otherwise choose Merge automatically, filing any untracked `known failure on base` in `$dir/pre-existing.md` (repo category label + `needs-triage`) while leaving other pre-existing findings drafted.
+   - `send` → if `$dir/decisions.md` exists, ask as for `ask`; otherwise choose Merge automatically, filing any untracked `known failure on base` in `$dir/pre-existing.md` (repo category label + `needs-triage`).
    - `full` → choose Merge automatically even when `$dir/decisions.md` exists (accepting the recorded recommended defaults), and file every untracked entry in `$dir/pre-existing.md` plus every unfixed new/follow-up defect (redesign/contract-change defects or `Known limits` open majors; leave remaining minors and `nit`s in the summary) with `agent-ready-issue`, repo category label + `needs-triage`, deduped against open issues.
 6. If Merge chosen → [Land](#land).
 7. If filing chosen → `gh issue create --assignee @me`.

@@ -8,7 +8,7 @@ argument-hint: "[#PR] [max rounds, default 4] [send|stop|full]"
 
 Verify → review → fix rounds on a PR (e.g. `/review-round #42 5`). The skill runs the loop itself—never wrap it in `/loop`.
 
-- **Args**: `#PR` (or URL; defaults to current branch's PR), bare `M` = max rounds (default `4`; a PR always takes `#`), `End` = `full` (merge with recommended defaults and auto-file untracked pre-existing and unfixed follow-up issues; does not change fast/full verification mode), `send` (merge when ready and no open decisions), `stop` (ready + green checks), or default `ask`. Only the user's invocation sets `End`.
+- **Args**: `#PR` (or URL; defaults to current branch's PR), bare `M` = max rounds (default `4`; a PR always takes `#`), `End` = `full` (merge with recommended defaults and auto-file untracked known failures on base and unfixed follow-up issues; does not change fast/full verification mode), `send` (merge when ready and no open decisions), `stop` (ready + green checks), or default `ask`. Only the user's invocation sets `End`.
 - **Roles & harness**: fixed, every model through its native harness (Claude Code / `claudeAgent` and Codex / `codex`)—see [harness.md](harness.md#model-roles). No model runs above `medium`. Opus 5.6 writes all fixes, verifies in a fresh context, and judges same-defect pairs (`effort: "medium"`); GPT-6.2 Sol handles every review slice (`reasoningEffort: "medium"`, `low` on incremental re-reviews); `gate.ts` computes every verdict. Stop at preflight if Opus subagents cannot run ([harness.md](harness.md#harness-operations)).
 - **Fixer contract**: every fixer brief (red, findings) requires running the repo's fast static and mechanical checks on touched modules (per `AGENTS.md`, e.g. `gates.sh --dry-run` and `check -x test -x postgresTest -PstaticCheckModules=...`), running long checks in the foreground to completion (with exit codes), returning compiling code that passes static checks, and replying `{"fixed":[titles],"rejected":[{"file","line","title","reason"}],"learned":[lessons]}` (save red/findings replies to `$p/fix.json`). A **lesson** is one line a later agent on this repo needs and cannot find by looking (a gotcha, an environment trap, a rule the code does not state); `learned` is `[]` when there is none.
 - **State**: shared across worktrees in `dir=$(git rev-parse --path-format=absolute --git-common-dir)/review/<branch>`. Re-resolve context every round; never carry findings in memory.
@@ -112,6 +112,8 @@ On a model safety refusal, follow [harness.md](harness.md#verifier-safety-refusa
 
 ## 2. Review
 
+The goal is the defects of this PR, not every defect of the code: a finding counts when the PR creates it, makes it worse or newly reachable, or leaves unmet something the PR body or a ticket it closes promises. `slice` gives reviewers both, tickets with their maintainers' comments, so a decision recorded in the ticket is not reported again. Each finding proves that link in `introduced_by`; the prompts in `gate.ts` hold the full rule.
+
 Confirm `bun $gate tree` equals `verify-N.json`'s `tree` (else redo step 1).
 
 Run `slices=$(bun $gate slice $N)`. On the first reviewed round, it writes one full-diff prompt per slice (`review-S.prompt`: correctness, the Power of Ten checklist of the `power-of-ten` skill, and the security checklist of the `hardening` skill—a security-only reviewer skips the diff, so there is no separate security reviewer) with `slice-S.patch` bundles (a bundle over 40 KB or 1,500 lines is cut into `slice-S.bundle-N.patch` parts of whole patches, and a patch over that limit is listed as `.part-N.patch` files, each read whole). On re-reviews (`R ≥ 2`), it scopes patches to the **incremental diff since the previous reviewed round** (plus unchanged files with rejected findings) using a bounded re-review prompt. A non-empty `REVIEW.md` at the repo root (the repo's own review rules) is injected into every prompt as `<review_guide>`, read from the merge-base so a PR cannot weaken its own review rules (a symlinked `REVIEW.md` is ignored). Empty output → nothing changed, go to step 4.
@@ -136,14 +138,14 @@ Fallback under T3 Code (only when `peer.ts` cannot run): `delegate_task` per sli
 
 ## 3. Fix
 
-Fix `critical` and `major` findings where `pre_existing` is false; the fixer may also fold in cheap, local `minor` findings in files it already edits (remaining `minor` and `nit` findings go to the human summary in [hand over](handover.md), with no extra round). Append `pre_existing: true` findings to `$dir/pre-existing.md` (deduped by file + title).
+Fix `critical` and `major` findings; the fixer may also fold in cheap, local `minor` findings in files it already edits (remaining `minor` and `nit` findings go to the human summary in [hand over](handover.md), with no extra round).
 
 Run one fixer via headless `peer.ts` (never `delegate_task`) with `$wt`, the PR body, merged critical/major findings, and their patch paths:
 - **Small fixes** (≤ 2 files, < 50 changed lines: tests, docs, UI polish, lint/format, snapshots): **Opus 5.6** (`medium`, `--max-turns 25`): `cd "$wt" && bun $peer --model claude-opus-5-6 --effort medium --max-turns 25 --access full --trace "$p/fix.jsonl" < "$p/fix.prompt" 2> "$p/fix.log" > "$p/fix.out.json"`.
 - **Non-trivial fixes** (domain, engine, security, or > 2 files): **Opus 5.6** (`medium`, `--max-turns 45`): `cd "$wt" && bun $peer --model claude-opus-5-6 --effort medium --max-turns 45 --access full --trace "$p/fix.jsonl" < "$p/fix.prompt" 2> "$p/fix.log" > "$p/fix.out.json"`.
-- Pattern findings: grep and fix every instance in the repo.
+- Pattern findings: grep and fix every instance this PR adds or changes.
 - Defects in unasked-for robustness (locks, retries, caches): prefer deleting that code over hardening it.
-- Reject a finding only with a one-sentence reason (wrong, outside diff, contradicts intent, unreachable/hypothetical, preference). For an unsettled product/business rule or a finding contradicting an explicit ticket rule, settle it on the **first** round it appears: either reject with `decision:` (question, recommendation, evidence) so later reviewers see it in `<recorded_decisions>` instead of repeating it, or, when the ticket rule itself is insecure, replace the rule once and record that deviation in `$dir/decisions.md` rather than patching around it across rounds. Do not commit.
+- Reject a finding only with a one-sentence reason (wrong, not introduced by the PR, contradicts intent, unreachable/hypothetical, preference). For an unsettled product/business rule or a finding contradicting an explicit ticket rule, settle it on the **first** round it appears: either reject with `decision:` (question, recommendation, evidence) so later reviewers see it in `<recorded_decisions>` instead of repeating it, or, when the ticket rule itself is insecure, replace the rule once and record that deviation in `$dir/decisions.md` rather than patching around it across rounds. Do not commit.
 
 Append every `decision:` rejection to `$dir/decisions.md` (delivered once at the end, never mid-run).
 
@@ -175,10 +177,10 @@ On any stop (converged, stalled, capped, broken), before [Decisions](#decisions)
 
 On any stop, print `$dir/decisions.md` (if present) as closed questions with options, recommendation, built-in default, and evidence.
 
-Then print `$dir/pre-existing.md` (if present): keep `tracked: #<N>` links as-is, and draft one issue per untracked bug with `agent-ready-issue`. At [hand over](handover.md) (or stop in `full` mode): `full` files every untracked pre-existing bug and every unfixed new/follow-up defect (redesign/contract-change defects or `Known limits` open majors, deduped against open issues); `send` files only untracked `known failure on base` checks and leaves other pre-existing findings drafted; `ask` and `stop` file only if the user chooses so.
+Then print `$dir/pre-existing.md` (if present): keep `tracked: #<N>` links as-is, and draft one issue per untracked known failure on base with `agent-ready-issue`. At [hand over](handover.md) (or stop in `full` mode): `full` files every untracked known failure on base and every unfixed new/follow-up defect (redesign/contract-change defects or `Known limits` open majors, deduped against open issues); `send` files only the untracked known failures on base; `ask` and `stop` file only if the user chooses so.
 
 ## Measure noise
 
-`bun ~/.agents/skills/review-round/noise.ts <repo>...` reports per-loop rounds, majors, rejection rates/reasons, pre-existing counts, and verify minutes. High rejection share → tune `reviewTask()` in `gate.ts`. Repeated rejection reasons or an overgrown `REVIEW.md` feed `/retro`, which updates and prunes `REVIEW.md` and `AGENTS.md`.
+`bun ~/.agents/skills/review-round/noise.ts <repo>...` reports per-loop rounds, majors, rejection rates/reasons, and verify minutes. High rejection share → tune `reviewTask()` in `gate.ts`. Repeated rejection reasons or an overgrown `REVIEW.md` feed `/retro`, which updates and prunes `REVIEW.md` and `AGENTS.md`.
 
 Before and after a prompt change, `bun ~/.agents/skills/review-round/eval.ts [case-id...]` runs the real reviewer prompts live (GPT-6.2 Sol `medium` by default; `--model`/`--effort` to compare another model) against the known-answer cases in `evals/` (defects that must be caught, clean diffs that must stay clean) and prints `must_catch` recall and `must_stay_clean` clean rate. Exit 1 = a regression. `eval.ts --dry-run` only validates the cases and builds their prompts; it calls no model and measures nothing.

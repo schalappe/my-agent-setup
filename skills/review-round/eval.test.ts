@@ -7,8 +7,8 @@ import { patchHeader } from "./trace";
 
 const PATCH = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+new\n";
 const base = { id: "c", intent: "Fix a", files: { "a.ts": PATCH } } as const;
-const finding = (severity: string, extra: Partial<{ file: string; title: string; why: string; pre_existing: boolean }> = {}) => ({
-  severity, file: "a.ts", line: 1, title: "Swallowed error", why: "The empty catch hides write failures.", fix: "rethrow", trigger: "disk full", pre_existing: false, ...extra,
+const finding = (severity: string, extra: Partial<{ file: string; title: string; why: string; introduced_by: string }> = {}) => ({
+  severity, file: "a.ts", line: 1, title: "Swallowed error", why: "The empty catch hides write failures.", fix: "rethrow", trigger: "disk full", introduced_by: "The patch adds the empty catch; before it, the error reached the caller.", ...extra,
 });
 
 test("validateCase accepts a well-formed case and refuses each malformed field", () => {
@@ -37,13 +37,12 @@ test("validateCase accepts a well-formed case and refuses each malformed field",
   for (const [value, problem] of bad) expect(() => validateCase(value, "bad.json")).toThrow(`bad.json: ${problem}`);
 });
 
-test("scoreCase must_catch: severity threshold, file, regex, and pre-existing findings ignored", () => {
+test("scoreCase must_catch: severity threshold, file, and regex", () => {
   const evalCase = validateCase({ ...base, kind: "must_catch", expect: { file: "a.ts", match: "swallow" } }, "c");
   expect(scoreCase(evalCase, [finding("major")])).toEqual({ pass: true, reason: "caught: major a.ts: Swallowed error" });
   expect(scoreCase(evalCase, [finding("critical")]).pass).toBe(true);
   // Default threshold is major: a minor catch is a miss.
   expect(scoreCase(evalCase, [finding("minor")])).toEqual({ pass: false, reason: "missed: 1 finding(s), none major+ in a.ts matching /swallow/i" });
-  expect(scoreCase(evalCase, [finding("major", { pre_existing: true })]).pass).toBe(false);
   expect(scoreCase(evalCase, [finding("major", { file: "b.ts" })]).pass).toBe(false);
   expect(scoreCase(evalCase, [finding("major", { title: "Off by one", why: "Loop ends early." })]).pass).toBe(false);
   // The regex reads title and why, case-insensitively.
@@ -54,11 +53,10 @@ test("scoreCase must_catch: severity threshold, file, regex, and pre-existing fi
   expect(scoreCase(minor, []).pass).toBe(false);
 });
 
-test("scoreCase must_stay_clean: blocks on critical/major or a matching finding, ignores pre-existing", () => {
+test("scoreCase must_stay_clean: blocks on critical/major or a matching finding", () => {
   const clean = validateCase({ ...base, kind: "must_stay_clean" }, "c");
   expect(scoreCase(clean, [])).toEqual({ pass: true, reason: "clean: 0 minor/nit finding(s)" });
   expect(scoreCase(clean, [finding("minor"), finding("nit")])).toEqual({ pass: true, reason: "clean: 2 minor/nit finding(s)" });
-  expect(scoreCase(clean, [finding("critical", { pre_existing: true })]).pass).toBe(true);
   expect(scoreCase(clean, [finding("major")])).toEqual({ pass: false, reason: "noise: major a.ts: Swallowed error" });
   const guarded = validateCase({ ...base, kind: "must_stay_clean", expect: { match: "missing test" } }, "c");
   expect(scoreCase(guarded, [finding("nit", { title: "Missing test for helper" })]).pass).toBe(false);
@@ -70,10 +68,13 @@ test("the starter cases load and build the real reviewer prompts", () => {
   expect(cases.map((evalCase) => evalCase.id)).toEqual([
     "async-foreach-not-awaited",
     "cheapest-road-to-green",
+    "clean-old-defect-next-to-change",
+    "clean-old-defect-on-changed-line",
     "clean-pagination-fix",
     "clean-refactor-with-guide",
     "clean-retry-after-deadline",
     "date-only-parsed-as-utc",
+    "incomplete-fix-misses-second-path",
     "memo-key-misses-locale",
     "pagination-one-based-offset",
     "sort-mutates-shared-cache",
@@ -102,7 +103,7 @@ test("eval.ts --dry-run builds every starter case without calling the peer, and 
   const run = (...args: string[]) => Bun.spawnSync(["bun", join(import.meta.dir, "eval.ts"), ...args]);
   const dry = run("--dry-run");
   expect(dry.exitCode).toBe(0);
-  expect(dry.stdout.toString().trim().split("\n").filter((line) => line.includes("\tbuilt\t"))).toHaveLength(10);
+  expect(dry.stdout.toString().trim().split("\n").filter((line) => line.includes("\tbuilt\t"))).toHaveLength(13);
   expect(run("--dry-run", "--model", "gpt-6.2-sol", "--effort", "medium").exitCode).toBe(0);
   const badEffort = run("--dry-run", "--effort", "high");
   expect(badEffort.exitCode).toBe(2);

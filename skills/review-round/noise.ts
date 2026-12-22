@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Reviewer noise report for the review-round skill: `bun ~/.agents/skills/review-round/noise.ts <repo>...`.
 // Reads every loop under $(git common dir)/review/<branch>/ of each repo, read-only, and prints per loop: rounds,
-// how the loop ended, critical/major findings reported, how many the fixer rejected, and pre-existing findings.
+// how the loop ended, critical/major findings reported, and how many the fixer rejected.
 // The rejected share is the reviewer's noise as the fixer judged it; the reasons say which instruction to tune.
 // `verify min` is the sum of the wall seconds of the checks and scenarios that the verifier ran. It skips carried
 // entries (from a round or an earlier attempt), skips a reused verify file (`reused_from`, or an identical copy made
@@ -22,7 +22,6 @@ type Loop = {
   status: string;
   majors: number;
   rejected: string[];
-  preExisting: number;
   verifySeconds?: number;
 };
 
@@ -37,13 +36,12 @@ async function loops(repo: string): Promise<Loop[]> {
 
   const result: Loop[] = [];
   for (const [loopDir, rounds] of byLoop) {
-    const loop: Loop = { repo, branch: loopDir, rounds: rounds.length, status: "unfinished", majors: 0, rejected: [], preExisting: 0 };
+    const loop: Loop = { repo, branch: loopDir, rounds: rounds.length, status: "unfinished", majors: 0, rejected: [] };
     const status = Bun.file(`${reviewDir}/${loopDir}/status`);
     if (await status.exists()) loop.status = (await status.text()).trim().split(" ")[0] ?? "unfinished";
     for (const path of rounds) {
       const round = (await Bun.file(`${reviewDir}/${path}`).json()) as Record<string, unknown>;
       loop.majors += asArray(round.majors).length;
-      loop.preExisting += asArray(round.pre_existing).length;
       for (const finding of asArray(round.rejected))
         loop.rejected.push(typeof finding === "object" && finding !== null ? String((finding as Record<string, unknown>).reason) : String(finding));
     }
@@ -82,7 +80,7 @@ if (repos.length === 0) {
 }
 const all = (await Promise.all(repos.map(loops))).flat();
 const minutes = (seconds?: number) => (seconds === undefined ? "-" : Math.round(seconds / 60));
-console.log("repo\tbranch\trounds\tend\tmajors\trejected\tpre-existing\tverify min");
+console.log("repo\tbranch\trounds\tend\tmajors\trejected\tverify min");
 for (const loop of all)
   console.log(
     [
@@ -92,7 +90,6 @@ for (const loop of all)
       loop.status,
       loop.majors,
       `${loop.rejected.length} (${share(loop.rejected.length, loop.majors)})`,
-      loop.preExisting,
       minutes(loop.verifySeconds),
     ].join("\t"),
   );

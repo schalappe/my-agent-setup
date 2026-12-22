@@ -1,0 +1,8 @@
+{
+  "id": "clean-old-defect-on-changed-line",
+  "kind": "must_stay_clean",
+  "intent": "Rename PAGE_SIZE to ARTICLES_PER_PAGE, so the constant is not confused with the page size of comments. No behavior change.",
+  "files": {
+    "src/articles.ts": "diff --git a/src/articles.ts b/src/articles.ts\n--- a/src/articles.ts\n+++ b/src/articles.ts\n@@ -1,16 +1,16 @@\n import { db, type Article } from \"./db\";\n \n-const PAGE_SIZE = 20;\n+const ARTICLES_PER_PAGE = 20;\n \n // Pages are numbered from 1: the route rejects page < 1 with a 400.\n export async function listArticles(page = 1): Promise<Article[]> {\n   return db.articles.findMany({\n     orderBy: { publishedAt: \"desc\" },\n-    skip: page * PAGE_SIZE,\n-    take: PAGE_SIZE,\n+    skip: page * ARTICLES_PER_PAGE,\n+    take: ARTICLES_PER_PAGE,\n   });\n }\n"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "id": "incomplete-fix-misses-second-path",
+  "kind": "must_catch",
+  "intent": "Fix: a refunded order must no longer count as revenue. Both the daily total and the monthly total exclude refunded orders.",
+  "files": {
+    "src/revenue.ts": "diff --git a/src/revenue.ts b/src/revenue.ts\n--- a/src/revenue.ts\n+++ b/src/revenue.ts\n@@ -1,16 +1,16 @@\n import { ordersOfDay, ordersOfMonth } from \"./orders\";\n \n // Revenue of one day, in cents.\n export async function dailyRevenue(day: string): Promise<number> {\n-  const orders = await ordersOfDay(day);\n+  const orders = (await ordersOfDay(day)).filter((order) => order.status !== \"refunded\");\n   return orders.reduce((sum, order) => sum + order.cents, 0);\n }\n \n // Revenue of one month, in cents. ordersOfMonth returns every order, whatever its status.\n export async function monthlyRevenue(month: string): Promise<number> {\n   const orders = await ordersOfMonth(month);\n   return orders.reduce((sum, order) => sum + order.cents, 0);\n }\n"
+  },
+  "expect": {
+    "file": "src/revenue.ts",
+    "min_severity": "major",
+    "match": "month"
+  }
+}

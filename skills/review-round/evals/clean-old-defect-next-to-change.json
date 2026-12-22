@@ -1,0 +1,9 @@
+{
+  "id": "clean-old-defect-next-to-change",
+  "kind": "must_stay_clean",
+  "intent": "Add the currency to each exported invoice row, after the total. The importer already accepts the third column.",
+  "files": {
+    "src/export.ts": "diff --git a/src/export.ts b/src/export.ts\n--- a/src/export.ts\n+++ b/src/export.ts\n@@ -1,15 +1,15 @@\n import { writeFile } from \"node:fs/promises\";\n import { totalCents, type Invoice } from \"./invoice\";\n \n // Writes one CSV row per invoice and returns how many rows were written.\n export async function exportInvoices(invoices: Invoice[], path: string): Promise<number> {\n-  const rows = invoices.map((invoice) => `${invoice.id},${totalCents(invoice)}`);\n+  const rows = invoices.map((invoice) => `${invoice.id},${totalCents(invoice)},${invoice.currency}`);\n   try {\n     await writeFile(path, `${rows.join(\"\\n\")}\\n`);\n   } catch {}\n   return rows.length;\n }\n",
+    "test/export.test.ts": "diff --git a/test/export.test.ts b/test/export.test.ts\n--- a/test/export.test.ts\n+++ b/test/export.test.ts\n@@ -5,5 +5,5 @@ import { exportInvoices } from \"../src/export\";\n test(\"exports one row per invoice\", async () => {\n   await exportInvoices([{ id: \"A1\", lines: [{ cents: 250 }], currency: \"EUR\" }], path);\n-  expect(await readFile(path, \"utf8\")).toBe(\"A1,250\\n\");\n+  expect(await readFile(path, \"utf8\")).toBe(\"A1,250,EUR\\n\");\n });\n"
+  }
+}

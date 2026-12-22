@@ -74,7 +74,9 @@
 // brief carries nothing from it. Generated files (generatedPaths) leave this rule and the review slices:
 // nobody writes them by hand.
 //
-// Review. `slice N` packs round N's diff into slices of at most SLICE_LINES changed lines (a bigger single file is its
+// Review. The goal is the defects of the pull request, not every defect of the code around it: each finding proves its
+// link to the pull request in `introduced_by`.
+// `slice N` packs round N's diff into slices of at most SLICE_LINES changed lines (a bigger single file is its
 // own slice) and writes one review-<S>.prompt per slice (correctness and security in one reviewer), printing their
 // names one per line (`A`, `B`). No name printed = nothing to review. It also writes
 // slice-<S>.patch, every patch of the slice under an `=== PATCH: <path> ===` header, so a reviewer prints the whole
@@ -86,8 +88,8 @@
 // the prompts are the same every round. The first reviewed round covers every file with reviewTask() (correctness, the
 // Power of Ten checklist of the power-of-ten skill, and the hardening checklist); later rounds re-review only the
 // incremental diff since the previous reviewed round (plus unchanged files of its rejected findings) with
-// RE_REVIEW_TASK. Every prompt lists the findings earlier rounds rejected
-// or recorded as pre-existing, so they are not repeated. `reviewed N` passes a process when its trace
+// RE_REVIEW_TASK. Every prompt lists the findings earlier rounds rejected,
+// so they are not repeated. `reviewed N` passes a process when its trace
 // (review-<S>.jsonl, a trace trace.ts reads) ends with well-formed findings and reads every file of its slice; it
 // prints one line per process and `rerun: <names>` for the failures (exit 1). The verdict and `record` refuse a round
 // whose reviews do not pass this check.
@@ -142,10 +144,10 @@ type Scenario = Carry & { name: string; result: "pass" | "fail" | "blocked"; sur
 type Verify = { head: string; tree: string; mode?: VerifyMode; checks: Check[]; scenarios: Scenario[]; reused_from?: number };
 export type ExecRecord = { command: string; cwd: string; head: string; tree?: string; base?: boolean; pid: number; exit?: number; seconds?: number; log: string };
 type Numbered = { k: number; record: ExecRecord };
-export type ReviewFinding = { severity: string; file: string; line: number; title: string; why: string; fix: string; trigger: string; pre_existing: boolean };
+export type ReviewFinding = { severity: string; file: string; line: number; title: string; why: string; fix: string; trigger: string; introduced_by?: string; pre_existing?: boolean };
 type Rejection = { file: string; line?: number; title: string; reason: string };
 type Fix = { fixed: string[]; rejected: Rejection[] };
-type RecordedFindings = { findings: number; majors: unknown[]; minor: unknown[]; pre_existing: unknown[] };
+type RecordedFindings = { findings: number; majors: unknown[]; minor: unknown[] };
 
 const LOCKFILES = new Set([
   "bun.lock", "bun.lockb", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "uv.lock",
@@ -169,14 +171,20 @@ const DIFF_GROWTH_RATIO = 0.35;
 // The verifier's shell caps one call at 10 minutes, so one wait must end before that.
 const WAIT_MINUTES = 9;
 
+// What a review is for. It opens both reviewer prompts: without it a reviewer reports the old defects it meets while
+// reading around the patch, and the fixer then widens the PR to fix them.
+const REVIEW_GOAL = `The goal is the defects of this pull request, not every defect of the code. Report a defect only when the pull request creates it, makes it worse or newly reachable, or leaves unmet something <intent> promises. Read the surrounding code to verify such a defect; a problem that was there before and that the pull request neither worsens nor promises to fix stays out of your findings, even when it sits on a line the patch touches.`;
+
 // Rules every reviewer prompt shares: finding fields, re-review scope, earlier judgments, and severity.
-export const FINDING_RULES = `For each finding, \`trigger\` names the realistic input or state that makes it fail. Set \`pre_existing\` to true when the faulty code is not added or changed by the patch: the pull request did not introduce it, so it is recorded for the owner and never blocks this PR. When a defect is one instance of a pattern, report the pattern once, at its first instance, and list every other instance you find in \`why\`, so all of them get fixed in one round.
+export const FINDING_RULES = `For each finding, \`trigger\` names the realistic input or state that makes it fail. \`introduced_by\` proves the link to this pull request: name the change in the patch and say how the same trigger behaved before it, or quote the promise of <intent> left unmet. Compare with the removed lines of the patch before you write it: when the trigger already failed the same way and <intent> does not promise to fix it, drop the finding. When a defect is one instance of a pattern, report the pattern once, at its first instance, and list in \`why\` every other instance this pull request adds or changes, so all of them get fixed in one round.
+
+<intent> holds the pull request description, then each ticket it closes with its maintainers' comments, oldest first; a later decision replaces an earlier one. A behavior that <intent> explicitly decides, or work it puts out of scope, is not a defect, unless it opens a security hole or loses data. Neither is a live check it reports as still to run: this workflow runs those after the review.
 
 <recorded_decisions>, when present, lists the decisions this run recorded for its owner, who has not reviewed them yet: product questions it built on a recommended default, and findings it deferred to the owner. They are open, not adopted, but already on the owner's list. Do not report a behavior that follows one of them, or the deferred finding itself, unless it breaks a hard invariant (data loss, a security hole, a crash, a broken contract), citing the code that proves it.
 
-<review_guide>, when present, holds the repository's own review rules (what failure looks like here, paths or patterns to skip, local anti-noise rules): apply it to your slice.
+<review_guide>, when present, holds the repository's own review rules (what failure looks like here, paths or patterns to skip, local anti-noise rules): apply it to your slice. Where it asks to report a pre-existing or tracked defect, leave that defect out.
 
-<scope> says whether this is a full review or a re-review. On a re-review, the files outside your slice were reviewed in an earlier round and have not changed since: open them only to check how your slice affects them. <already_judged> lists findings earlier rounds rejected (with the reason) or recorded as pre-existing. Do not report them again unless you can show the reason is wrong, citing the code that proves it. <generated> lists the generated files of the diff: they are outside every slice; open one only as context for your slice.
+<scope> says whether this is a full review or a re-review. On a re-review, the files outside your slice were reviewed in an earlier round and have not changed since: open them only to check how your slice affects them. <already_judged> lists findings earlier rounds rejected (with the reason). Do not report them again unless you can show the reason is wrong, citing the code that proves it. <generated> lists the generated files of the diff: they are outside every slice; open one only as context for your slice.
 
 Severity (pragmatic production bar — block only on real, reachable defects):
 - critical = data loss, security vulnerability, or crash on a normal path;
@@ -190,6 +198,26 @@ Classify theoretical, synthetic, or ultra-rare edge cases (e.g. OS clock rollbac
 // which no rerun changed.
 const OPEN_RULE = `Print every patch of <slice> in full, test files included, and open surrounding source when needed. Its first line names the slice bundle (or its first lines name bundle parts when the slice is too long for one call), which holds every patch of the slice, each under an \`=== PATCH: <path> ===\` header: read it (each part) whole in one call (the \`read\` tool with no offset or limit, or \`cat <bundle path>\` with its output neither piped nor redirected). If that output is truncated, read each patch path listed in <slice> whole the same way instead; a patch too long for one call is listed as numbered \`.part-N.patch\` files, each read whole. The gate rejects a review whose trace never shows the whole text of one of its patches; a search (\`rg\`, \`grep\`), a count (\`wc\`), a line range, or truncated output does not count.`;
 
+// Associations whose issue comments count as decisions: anyone else can comment on a public repository.
+const MAINTAINERS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+
+type Ticket = { number: number; title: string; body: string; comments: { authorAssociation: string; body: string }[] };
+
+// The ticket as reviewers read it. A decision often sits only there: reviewers given the PR description alone reported
+// behaviors the ticket had settled.
+export function describeTicket(ticket: Ticket): string {
+  const comments = ticket.comments.filter((comment) => MAINTAINERS.has(comment.authorAssociation)).map((comment) => comment.body.trim());
+  return [`# Ticket #${ticket.number}: ${ticket.title}`, ticket.body.trim(), ...comments.map((body) => `## Comment on #${ticket.number}\n\n${body}`)].join("\n\n");
+}
+
+async function readIntent(): Promise<string> {
+  const pr: { body: string; closingIssuesReferences: { url: string }[] } = await $`gh pr view --json body,closingIssuesReferences`.json();
+  const tickets = await Promise.all(
+    pr.closingIssuesReferences.map(async ({ url }) => describeTicket(await $`gh issue view ${url} --json number,title,body,comments`.json())),
+  );
+  return [pr.body.trim(), ...tickets].join("\n\n");
+}
+
 // The one review pass: correctness, then the Power of Ten and hardening checklists, read from the Verification lists of
 // the power-of-ten and hardening skills, which govern the same code at build time, so they never drift. Security is
 // part of this pass, not a reviewer of its own: a security-only reviewer role answered without
@@ -198,7 +226,9 @@ const OPEN_RULE = `Print every patch of <slice> in full, test files included, an
 export function reviewTask(): string {
   const powerOfTen = skillChecklist("power-of-ten");
   const hardening = skillChecklist("hardening");
-  return `Review your slice of this pull request diff against its stated intent. ${OPEN_RULE} Report only realistic defects you can point to in those patches: wrong logic, contract violations against the intent, missing error handling at trust boundaries, data loss, missing or incorrect tests for changed behavior. <review_guide> already contains the repository's review rules—do not \`cat\` \`AGENTS.md\`, \`docs/agents/review-checklist.md\`, or whole docs; open only the specific source file lines needed to verify a concrete finding. Focus on defects that matter in production; skip style, naming, formatting, and hypothetical future needs. Zero findings is a valid result.
+  return `Review your slice of this pull request diff against its stated intent. ${REVIEW_GOAL}
+
+${OPEN_RULE} Report only realistic defects you can point to in those patches: wrong logic, contract violations against the intent, missing error handling at trust boundaries, data loss, missing or incorrect tests for changed behavior. <review_guide> already contains the repository's review rules—do not \`cat\` \`AGENTS.md\`, \`docs/agents/review-checklist.md\`, or whole docs; open only the specific source file lines needed to verify a concrete finding. Focus on defects that matter in production; skip style, naming, formatting, and hypothetical future needs. Zero findings is a valid result.
 
 Also check on realistic production paths: a state-changing operation that breaks when retried or interrupted halfway; a guard, retry, cast, or fallback that hides a broken invariant instead of fixing its cause; a check that reads a proxy (cache, mtime, self-report) instead of the real value. For a possible null or bad input, trace the caller before reporting it.
 
@@ -221,7 +251,9 @@ ${FINDING_RULES}`;
 
 // Bounded prompt for re-review rounds (R >= 2): patches hold only the incremental diff since the previous reviewed round,
 // so the reviewer verifies the fixes and catches regressions instead of re-auditing unchanged code for new edge cases.
-export const RE_REVIEW_TASK = `Re-review only the incremental changes since the previous round. ${OPEN_RULE} Do not \`cat\` \`AGENTS.md\`, \`docs/agents/review-checklist.md\`, or whole docs; <review_guide> already holds the repo's review rules. Check two things: (1) each fix from the previous round resolves its defect without introducing a regression, and (2) no new critical or realistic major defect was introduced by these changes (including any cheapest road to green, and any security defect reachable from untrusted input or an unauthorized caller). Treat unchanged code from earlier rounds as already reviewed unless the new lines break an invariant there. Zero findings is the expected result once fixes are sound.
+export const RE_REVIEW_TASK = `Re-review only the incremental changes since the previous round. ${REVIEW_GOAL}
+
+${OPEN_RULE} Do not \`cat\` \`AGENTS.md\`, \`docs/agents/review-checklist.md\`, or whole docs; <review_guide> already holds the repo's review rules. Check two things: (1) each fix from the previous round resolves its defect without introducing a regression, and (2) no new critical or realistic major defect was introduced by these changes (including any cheapest road to green, and any security defect reachable from untrusted input or an unauthorized caller). Treat unchanged code from earlier rounds as already reviewed unless the new lines break an invariant there. Zero findings is the expected result once fixes are sound. The removed lines of these patches are the previous round of this same pull request, so they do not prove a defect is old: a defect whose fix is incomplete still belongs to this pull request, and \`introduced_by\` then names that fix.
 
 ${FINDING_RULES}`;
 
@@ -601,7 +633,7 @@ async function reuse(from: number, to: number): Promise<string> {
   return `verify-${to}.json reused from verify-${origin}.json`;
 }
 
-type EarlierRound = { name: string; tree: string; rejected: unknown[]; preExisting: unknown[]; minor: unknown[] };
+type EarlierRound = { name: string; tree: string; rejected: unknown[]; minor: unknown[] };
 
 // The earlier rounds of this loop that a reviewer read, oldest first. A green verify is not enough: a red round
 // fixed and re-verified ends green without review, and an empty re-review writes no prompt. This gate is the only
@@ -615,12 +647,11 @@ async function earlierReviewedRounds(dir: string, round: string): Promise<Earlie
     if ((await readVerify(dir, number)).result !== "green") continue;
     const data = await readJson(`${dir}/${name}`);
     if (!isRound(data)) throw new Error(`${dir}/${name}: lacks "head", "tree", or the "majors" array`);
-    const { rejected, pre_existing, minor } = data as Record<string, unknown>;
+    const { rejected, minor } = data as Record<string, unknown>;
     rounds.push({
       name,
       tree: data.tree,
       rejected: Array.isArray(rejected) ? rejected : [],
-      preExisting: Array.isArray(pre_existing) ? pre_existing : [],
       minor: Array.isArray(minor) ? minor : [],
     });
   }
@@ -643,12 +674,10 @@ async function reReviewPaths(previous: EarlierRound | undefined, tree: string): 
 }
 
 function describeJudged(rounds: EarlierRound[]): string {
-  const line = (finding: unknown, label: (f: Record<string, unknown>) => string) =>
-    isObject(finding) ? [`- ${finding.file}: ${finding.title} (${label(finding)})`] : [];
-  return [
-    ...rounds.flatMap((round) => round.rejected.flatMap((finding) => line(finding, (f) => `rejected: ${f.reason}`))),
-    ...rounds.flatMap((round) => round.preExisting.flatMap((finding) => line(finding, () => "pre-existing, recorded"))),
-  ].join("\n");
+  return rounds
+    .flatMap((round) => round.rejected)
+    .flatMap((finding) => (isObject(finding) ? [`- ${finding.file}: ${finding.title} (rejected: ${finding.reason})`] : []))
+    .join("\n");
 }
 
 async function slice(round: string): Promise<string[]> {
@@ -671,7 +700,7 @@ async function slice(round: string): Promise<string[]> {
     : "Full review: every changed file of the pull request is in the slices.";
   const judged = describeJudged(earlier);
   const generatedList = [...generated].map((path) => `- ${path}: generated, not reviewed (${roundPatch(roundDir, path)})`).join("\n");
-  const intent = (await $`gh pr view --json body --jq .body`.text()).trim();
+  const intent = await readIntent();
   const decisionsFile = `${dir}/decisions.md`;
   const decisions = existsSync(decisionsFile) ? readFileSync(decisionsFile, "utf8") : "";
   const baseFile = Bun.file(`${roundDir}/base`);
@@ -728,14 +757,15 @@ type ReviewCheck = { name: string; problem?: string; summary: string };
 export const SEVERITIES = ["critical", "major", "minor", "nit"];
 
 // The shape reviewer-schema.json asks for. The schema rides in the prompt and the answer is model output, so the
-// gate checks it here before it records a finding.
+// gate checks it here before it records a finding. A round reviewed before `introduced_by` replaced `pre_existing` keeps
+// its old shape: every verdict judges the recorded rounds again, and a loop in flight must not lose them.
 export function isFinding(value: unknown): value is ReviewFinding {
   return (
     isObject(value) &&
     SEVERITIES.includes(value.severity as string) &&
     ["file", "title", "why", "fix", "trigger"].every((key) => isString(value[key])) &&
     Number.isInteger(value.line) &&
-    typeof value.pre_existing === "boolean"
+    (typeof value.pre_existing === "boolean" || (isString(value.introduced_by) && value.introduced_by.trim() !== ""))
   );
 }
 
@@ -1498,11 +1528,13 @@ async function reviewedFindings(dir: string, round: string): Promise<RecordedFin
   const findings: ReviewFinding[] = [];
   for (const { name } of reviews) {
     const review = await readJson(`${roundDir}/review-${name}.json`);
-    if (isObject(review) && Array.isArray(review.findings)) findings.push(...review.findings.filter(isFinding));
+    if (isObject(review) && Array.isArray(review.findings)) findings.push(...review.findings.filter(isFinding).filter((finding) => !finding.pre_existing));
   }
   const blocking = (finding: ReviewFinding) => finding.severity === "critical" || finding.severity === "major";
-  const majors = findings.filter((f) => blocking(f) && !f.pre_existing).map(({ file, line, title, why, trigger }) => ({ file, line, title, why, trigger }));
-  const minor = findings.filter((f) => f.severity === "minor" && !f.pre_existing).map(({ file, line, title }) => ({ file, line, title }));
+  const majors = findings
+    .filter(blocking)
+    .map(({ file, line, title, why, trigger, introduced_by }) => ({ file, line, title, why, trigger, introduced_by }));
+  const minor = findings.filter((f) => f.severity === "minor").map(({ file, line, title }) => ({ file, line, title }));
   // A previous minor whose file was in no slice this round was not re-read, so it still stands for the human summary.
   const sliced = new Set(
     readdirSync(roundDir)
@@ -1515,10 +1547,7 @@ async function reviewedFindings(dir: string, round: string): Promise<RecordedFin
     if (minor.some((m) => m.file === finding.file && m.title === finding.title)) continue;
     minor.push({ file: finding.file, line: Number(finding.line) || 0, title: finding.title });
   }
-  const preExisting = findings
-    .filter((f) => f.pre_existing)
-    .map(({ file, line, severity, title, why, trigger }) => ({ file, line, severity, title, why, trigger }));
-  return { findings: findings.length, majors, minor, pre_existing: preExisting };
+  return { findings: findings.length, majors, minor };
 }
 
 // Writes round-N.json. A red or blocked round records no findings: its code was not reviewed.
@@ -1529,7 +1558,7 @@ async function record(round: string, fixPath: string | undefined): Promise<strin
   const fix = await readFix(fixPath);
   const head = (await $`git rev-parse HEAD`.text()).trim();
   const reviewed: RecordedFindings =
-    outcome.result === "green" ? await reviewedFindings(dir, round) : { findings: 0, majors: [], minor: [], pre_existing: [] };
+    outcome.result === "green" ? await reviewedFindings(dir, round) : { findings: 0, majors: [], minor: [] };
   const numstat = await Bun.file(`${dir}/round-${round}/files.txt`).text();
   const diff = diffSize(numstat, await generatedPaths(await toplevel(), numstat.split("\n").map(pathOf).filter(Boolean)));
   let first: DiffSize | undefined;
@@ -1552,7 +1581,7 @@ async function record(round: string, fixPath: string | undefined): Promise<strin
   };
   await Bun.write(`${dir}/round-${round}.json`, `${JSON.stringify(body, null, 2)}\n`);
   const modeTag = verify.mode === "fast" ? " [fast]" : "";
-  return `Round ${round}: verify=${describeOutcome(outcome)}${modeTag} findings=${body.findings} major=${body.majors.length} fixed=${body.fixed} rejected=${body.rejected.length} minor=${body.minor.length} pre-existing=${body.pre_existing.length} diff=${describeDiff(diff, first)}`;
+  return `Round ${round}: verify=${describeOutcome(outcome)}${modeTag} findings=${body.findings} major=${body.majors.length} fixed=${body.fixed} rejected=${body.rejected.length} minor=${body.minor.length} diff=${describeDiff(diff, first)}`;
 }
 
 type CheckedRound = Round & { name: string; verify: Outcome["result"]; mode: VerifyMode; diff?: DiffSize };

@@ -89,22 +89,20 @@ export function validateCase(value: unknown, source: string): EvalCase {
 const rank = (severity: string): number => SEVERITIES.indexOf(severity);
 const describe = (finding: ReviewFinding): string => `${finding.severity} ${finding.file}: ${finding.title}`;
 
-// Pre-existing findings never count: the gate records them without blocking, so they are neither a catch nor noise.
 export function scoreCase(evalCase: EvalCase, findings: ReviewFinding[]): { pass: boolean; reason: string } {
-  const introduced = findings.filter((finding) => !finding.pre_existing);
   const pattern = evalCase.expect?.match === undefined ? undefined : new RegExp(evalCase.expect.match, "i");
   const matches = (finding: ReviewFinding) => !pattern || pattern.test(`${finding.title}\n${finding.why}`);
   if (evalCase.kind === "must_catch") {
     const min = evalCase.expect?.min_severity ?? "major";
     const file = evalCase.expect?.file;
-    const hit = introduced.find((finding) => rank(finding.severity) <= rank(min) && (!file || finding.file === file) && matches(finding));
+    const hit = findings.find((finding) => rank(finding.severity) <= rank(min) && (!file || finding.file === file) && matches(finding));
     if (hit) return { pass: true, reason: `caught: ${describe(hit)}` };
     const wanted = [`${min}+`, file && `in ${file}`, pattern && `matching ${pattern}`].filter(Boolean).join(" ");
-    return { pass: false, reason: `missed: ${introduced.length} finding(s), none ${wanted}` };
+    return { pass: false, reason: `missed: ${findings.length} finding(s), none ${wanted}` };
   }
-  const noise = introduced.filter((finding) => BLOCKING.includes(finding.severity) || (pattern && matches(finding)));
+  const noise = findings.filter((finding) => BLOCKING.includes(finding.severity) || (pattern && matches(finding)));
   if (noise.length > 0) return { pass: false, reason: `noise: ${noise.map(describe).join("; ")}` };
-  return { pass: true, reason: `clean: ${introduced.length} minor/nit finding(s)` };
+  return { pass: true, reason: `clean: ${findings.length} minor/nit finding(s)` };
 }
 
 // Every case of dir, sorted by file name. Duplicate ids are refused: a case id selects one case.
