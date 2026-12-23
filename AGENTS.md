@@ -53,4 +53,4 @@ Read the rules below as consequences of two ideas, not a checklist:
 
 ## Tools
 
-Prefer `bun` over node/npm, `uv` over pip/poetry, `gh` for GitHub, and `bunx ctx7` for library docs. Use native file tools (`Read` with line ranges, `Grep`, `Glob`, `Edit`) instead of shell commands for reading, searching, and editing files, and bound noisy shell output (`| head -n 80`).
+Prefer `bun` over node/npm, `uv` over pip/poetry, `gh` for GitHub, and `bunx ctx7` for library docs. Search first, then read only the line range you need, with whichever tool is available, and bound noisy shell output (`| head -n 80`).
