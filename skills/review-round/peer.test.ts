@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { peerEnv } from "./peer";
+import { defaultEffort, peerEnv, SAME_DEFECT_PEER } from "./peer";
 
 const source = { HOME: "/h", PATH: "/bin", LC_ALL: "C", KARI_SLOT: "2", YOUTRACK_TOKEN: "secret", OPENAI_API_KEY: "o", ANTHROPIC_API_KEY: "a" };
 
@@ -14,4 +14,11 @@ test("a peer gets the basic variables and its own login, never another secret", 
 test("--env passes a named variable and refuses an unset one", () => {
   expect(peerEnv("codex", source, ["YOUTRACK_TOKEN"]).YOUTRACK_TOKEN).toBe("secret");
   expect(() => peerEnv("codex", source, ["NOPE"])).toThrow("--env NOPE: not set");
+});
+
+test("Claude peers default to low effort, Codex peers to medium", () => {
+  expect(defaultEffort("claude-opus-5-6")).toBe("low");
+  expect(defaultEffort("opus")).toBe("low");
+  expect(defaultEffort("gpt-6.2-sol")).toBe("medium");
+  expect(SAME_DEFECT_PEER.effort).toBe("low");
 });
