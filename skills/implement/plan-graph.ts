@@ -3,10 +3,10 @@
 // `bun ~/.agents/skills/implement/plan-graph.ts <owner/repo> <issue> [<issue>...]`.
 // Every parent expands recursively to its sub-issues; a ticket is a leaf issue. Prints one row per open ticket:
 // its wave (1 = startable now; computed from GitHub's native "blocked by" links, closed tickets count as done),
-// its size (first XS/S/M/L/XL of the ticket's "Size and plan" section, `?` if absent), whether it is ready,
+// its size (first XS/S/M/L/XL of the ticket's "Size and pointers" or "Size and plan" section, `?` if absent), whether it is ready,
 // and `held by`: the not-ready tickets it waits on, directly or through other tickets.
 // Ready means labelled `ready-for-agent` and sized XS, S, M, or L. An XL ticket must be split and an unsized one
-// is still in the fog of war: both go back to `/scout` before any plan includes them.
+// is still in the fog of war: both go back to `/triage` before any plan includes them.
 // Text "Blocked by" sections are not read; compare them with the native links yourself.
 import { $ } from "bun";
 
@@ -35,14 +35,14 @@ async function api<T>(path: string): Promise<T[]> {
 }
 
 function sizeOf(body: string | null): string {
-  const section = body?.split(/^## Size and plan\s*$/m)[1] ?? "";
+  const section = body?.split(/^## Size and (?:pointers|plan)\s*$/m)[1] ?? "";
   return section.match(/\b(XS|XL|S|M|L)\b/)?.[1] ?? "?";
 }
 
 function readiness(labels: string[], size: string): string {
   if (!labels.includes(READY_LABEL)) return labels.join(",") || "no label";
-  if (size === "XL") return "XL: split with /scout";
-  if (size === "?") return "no size: /scout";
+  if (size === "XL") return "XL: split with /triage";
+  if (size === "?") return "no size: /triage";
   return "yes";
 }
 

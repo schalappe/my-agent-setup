@@ -1,6 +1,6 @@
 ---
 name: setup-repo
-description: "Use before the engineering skills (triage, scout, wayfinder, implement) first run in a repo, or to update its issue trackers, triage labels, or domain doc layout."
+description: "Use before the engineering skills (triage, wayfinder, implement) first run in a repo, or to update its issue trackers, triage labels, or domain doc layout."
 disable-model-invocation: true
 ---
 
@@ -33,7 +33,7 @@ Read what exists; assume nothing:
 
 Summarise what's present and missing, then take the sections in order, one answer each. Lead each with the recommended answer so the user can accept it in a word. Skip a section exploration already settled (B when `triage` isn't installed, C without monorepo signals). In update mode, infer each answer from the existing files and ask only about gaps.
 
-**Section A: Issue trackers.** Skills like `triage`, `scout`, `wayfinder`, and `implement` read and write tickets there.
+**Section A: Issue trackers.** Skills like `triage`, `wayfinder`, and `implement` read and write tickets there.
 
 Primary tracker, proposed from the remote: **GitHub** (`gh`, the default), **GitLab** (`glab`), **Local markdown** (`.scratch/<feature>/`, for repos without a remote), or **Other** (the user describes the workflow in a paragraph; record it as prose).
 
@@ -69,7 +69,7 @@ For each existing `docs/agents/*.md`, compare it section by section with what th
 
 Show the full diff and write only on approval. Files this skill never writes (e.g. `pr-stacks.md`) stay untouched.
 
-Remove the tracker labels this version dropped (e.g. `ready-for-human`). List the open tickets that carry each one and propose `needs-triage` as their new label, since only `/scout` grants `ready-for-agent`. On approval, relabel them, then delete the label from the tracker and from any hand-written section of the docs.
+Remove the tracker labels this version dropped (e.g. `ready-for-human`). List the open tickets that carry each one and propose `needs-triage` as their new label, since only `/triage` grants `ready-for-agent`. On approval, relabel them, then delete the label from the tracker and from any hand-written section of the docs.
 
 ### 4. Write
 
