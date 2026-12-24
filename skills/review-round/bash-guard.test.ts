@@ -22,14 +22,72 @@ describe("bash-guard", () => {
     expect(checkCommand("git diff --stat", "worker")).toBeNull();
   });
 
-  test("blocks gradle daemon=false, polling loops, and exit-masking pipes in both modes", () => {
-    expect(checkCommand("./gradlew test --no-daemon", "conductor")).toContain("Blocked");
+  test("allows a private Gradle daemon, blocks polling loops and exit-masking pipes in both modes", () => {
+    expect(checkCommand("GRADLE_OPTS=-Dorg.gradle.daemon=false ./gradlew test --no-daemon", "conductor")).toBeNull();
     expect(checkCommand("while true; do sleep 10; done", "conductor")).toContain("Blocked");
     expect(checkCommand("bun $gate verify-fast 1 -- 'cd backend && ./gradlew test' 2>&1 | tail -8", "conductor")).toContain("pipefail");
     expect(checkCommand("./scripts/gates.sh --since origin/develop 2>&1 | tail -n 40", "conductor")).toContain("pipefail");
     expect(checkCommand("./gradlew :fineract-loan:test 2>&1 | tail -n 50", "worker")).toContain("pipefail");
     expect(checkCommand("set -o pipefail; bun $gate verify-fast 1 -- 'cd backend && ./gradlew test' 2>&1 | tail -8", "conductor")).toBeNull();
     expect(checkCommand("bun $gate verify-fast 1 -- 'cd backend && ./gradlew test'", "conductor")).toBeNull();
+  });
+
+  test.each([
+    "./gradlew test 2>&1 | grep FAIL",
+    "./gradlew test | tee out.log",
+    "./gradlew test || true",
+    "bun $g exec 2 -- 'cd backend && ./scripts/gates.sh' 2>&1 | tail -n 4",
+    "./gradlew test | tail; echo $?; bun install | tail; echo ${PIPESTATUS[0]}",
+    "(cd backend && ./gradlew test) | tail",
+    "bash -c './gradlew test' | tail",
+    "for i in 1 2 3; do\n  sleep 5\n  gh pr checks\ndone",
+    "sleep 5; gh pr checks",
+    "sleep 1m",
+    "nohup ./serve.sh > out.log 2>&1 &",
+  ])("blocks in both modes: %s", (line) => {
+    expect(checkCommand(line, "conductor")).toContain("Blocked");
+    expect(checkCommand(line, "worker")).toContain("Blocked");
+  });
+
+  test.each([
+    "grep -n x backend/scripts/gates.sh | head -20",
+    "git log --oneline -- backend/gradlew | head",
+    "./gradlew test && git log | head",
+    "set -euo pipefail; ./gradlew test | tail",
+    "./gradlew test | tail; echo EXIT ${PIPESTATUS[0]}",
+    "scripts/gates.sh --dry-run | grep PostgreSQL",
+    "git commit -m 'never run while true; do sleep 5; done'",
+    "for f in a b; do echo $f; done; sleep 2",
+    "nohup ./serve.sh > out.log 2>&1",
+  ])("allows for the conductor: %s", (line) => expect(checkCommand(line, "conductor")).toBeNull());
+
+  test.each([
+    "cat Foo.java | jq .",
+    "cat Foo.java # git",
+    "(cat Foo.java)",
+    "timeout 5 cat Foo.java",
+    "tail -500 Foo.java",
+    "awk '{print}' Foo.java",
+    "less Foo.java",
+    "ls | xargs cat",
+    "sed -i s/a/b/ Foo.java",
+    "python3 -c \"print(open('a').read())\"",
+    "python3 <<'EOF'\nopen('a', 'w')\nEOF",
+  ])("blocks for a worker: %s", (line) => expect(checkCommand(line, "worker")).toContain("Blocked"));
+
+  test.each([
+    "git log --oneline | head -20",
+    "git show HEAD:Foo.java | sed -n '1,20p'",
+    "kill $(cat server.pid)",
+    "gh pr comment 1 --body \"$(cat <<'EOF'\nuse cat Foo.java\nEOF\n)\"",
+    "git commit -m 'cat Foo.java'",
+  ])("allows for a worker: %s", (line) => expect(checkCommand(line, "worker")).toBeNull());
+
+  test("refuses an unreadable hook input", () => {
+    const run = (input: string) =>
+      Bun.spawnSync(["bun", join(import.meta.dir, "bash-guard.ts")], { stdin: Buffer.from(input) }).exitCode;
+    expect(run("nope")).toBe(2);
+    expect(run('{"tool_name":"Bash","tool_input":{"command":"ls"}}')).toBe(0);
   });
 
   test("blocks unbounded Read on tool-results, .log, and large files in worker mode", () => {
