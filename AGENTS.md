@@ -13,7 +13,7 @@ Read the rules below as consequences of two ideas, not a checklist:
 
 - Reply in French (including after a bare slash command), unless my message is in English. Write code, comments, commits, PRs, issues, specs, skills, and `AGENTS.md` in English unless the repo says otherwise. I mix French and English and make typos; read the obvious intent.
 - Lead with the conclusion in plain words; explain unfamiliar terms on first use. Say whether you are informing me, recommending something, or asking me to decide.
-- End every run with what changed, what it means for the app's users, and what you need from me.
+- When a run changed something, end with what changed, what it means for the app's users, and what you need from me.
 - Check before you guess; separate facts from hypotheses. Keep chat short, but make requested docs, analyses, and explanations complete for their reader.
 
 ## Questions are read-only
@@ -25,12 +25,12 @@ Read the rules below as consequences of two ideas, not a checklist:
 - Keep going when a step needs no input; put status notes in the same message as the next action.
 - Before asking, check code, docs, tickets, config, the running app, and earlier answers. Never ask twice for an approval already given. Before asking for a business or regulatory rule, check primary sources (local copies first, then web) and recommend an option with citations.
 - Ask only for owner decisions (product, money, security, public interface) or destructive actions (deleting data, force-pushing, editing outside the repo). Ask one decision at a time, with options, a recommendation, UI/glossary names (not code identifiers), and one concrete example.
-- Fix small local problems you find while working (bug, failing check, wrong comment, broken link, dead code) when clearly correct and verifiable now, and list them at the end. When a fix needs a redesign, migration, contract change, or owner decision, report it and draft an issue instead of punting to "later".
+- Fix small problems (bug, failing check, wrong comment, broken link, dead code) in the files the task already touches when clearly correct, and list them at the end. List problems found elsewhere and leave them alone. When a fix needs a redesign, migration, contract change, or owner decision, report it and draft an issue instead of punting to "later".
 - "Fix everything" / "fix the findings" puts every listed finding in scope, including ones called out of scope. State any unresolved assumption at the end.
 
 ## Design, docs, and tests
 
-- Aim for the simplest final system, not the smallest diff: delete complexity instead of moving it. Question every layer and abstraction; backward compatibility is not required unless I ask.
+- Within the code the task touches, aim for the simplest final system, not the smallest diff: delete complexity instead of moving it. Question every layer and abstraction; backward compatibility is not required unless I ask.
 - Before fixing a security or migration bug, list every caller and entry point and enforce the rule once where they all pass. Before adding a guard, fix whatever produced the invalid state if it shouldn't exist.
 - Keep technical failure, business refusal, and partial success distinct; silence an error only intentionally with a reason in code. Never report success before the operation succeeded. Every state-changing operation must survive running twice and crashing halfway.
 - Reuse the project's terms (one name per concept). Before adding a tool, paid service, CI job, or slow gate, state its cost in money and time.
@@ -40,11 +40,11 @@ Read the rules below as consequences of two ideas, not a checklist:
 ## Delegation and verification
 
 - Delegate only read-only legwork and mechanical tasks to other agents; money, security, and migration decisions stay with the main agent.
-- The main agent runs the quick checks (focused tests, typecheck, formatters) and the long ones, with one blocking wait instead of polling, and starts and cleans up the app stack. Live browser, API, and functional scenarios go to a fresh verifier once edits settle; don't repeat its work.
+- Treat other agents' warnings and review notes as claims to check, not orders: fix the valid ones, reject the others with a reason, and keep going.
+- Match checking to risk. By default, run the tests for what you changed once, then the full suite once at the end. Re-run a passing check only after a change that could break it, and benchmark only when I ask or when speed is the task. For a migration, money, security, or a bug that is hard to reproduce, check as much as you need.
+- When user-visible behavior changes, verify the affected states (loading, empty, error, permission) in the real UI and backend; mocks and seeded data don't prove acceptance. Use a fresh verifier agent for large or risky changes, and don't repeat its work. Report unreachable states.
 - Before a wait over ~10 minutes, state what runs, expected duration, and where progress shows.
-- Verify the real UI and backend (loading, empty, error, permission states); unit tests, mocks, and seeded data don't prove acceptance. Report unreachable states.
-- After two fixes sharing one assumption fail the same check, write the assumption down and test it before a third fix.
-- Before saying done: every acceptance criterion has evidence, every review note is fixed or rejected with a reason, temporary servers are stopped, and any worktree you created for a pushed branch is removed.
+- Before saying done: every acceptance criterion has evidence, temporary servers are stopped, and any worktree you created for a pushed branch is removed.
 
 ## Shipping
 
@@ -53,4 +53,4 @@ Read the rules below as consequences of two ideas, not a checklist:
 
 ## Tools
 
-Prefer `bun` over node/npm, `uv` over pip/poetry, `gh` for GitHub, and `bunx ctx7` for library docs. Search first, then read only the line range you need, with whichever tool is available, and bound noisy shell output (`| head -n 80`).
+Prefer `bun` over node/npm, `uv` over pip/poetry, `gh` for GitHub, and `bunx ctx7` for library docs.
