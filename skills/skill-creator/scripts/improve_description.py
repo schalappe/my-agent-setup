@@ -3,8 +3,8 @@
 """Improve a skill description based on eval results.
 
 Takes eval results (from run_eval.py) and generates an improved description
-by calling headless Pi (`pi -p`) as a subprocess, with Pi's own login, the
-same way run_eval.py does.
+by calling headless `claude -p` as a subprocess, with Claude Code's own login,
+the same way run_eval.py does.
 """
 
 import argparse
@@ -17,23 +17,20 @@ from pathlib import Path
 from scripts.utils import parse_skill_md
 
 
-def _call_pi(prompt: str, model: str | None, timeout: int = 300) -> str:
-    """Run `pi -p` with the prompt on stdin and return the text response.
+def _call_claude(prompt: str, model: str | None, timeout: int = 300) -> str:
+    """Run `claude -p` with the prompt on stdin and return the text response.
 
     Prompt goes over stdin (not argv) because it embeds the full SKILL.md
-    body and can easily exceed comfortable argv length. The call needs no
-    tools, skills, or extensions: it only writes a description.
+    body and can easily exceed comfortable argv length. The call only writes a
+    description, so it gets no tools and none of the user's customizations.
     """
-    cmd = [
-        "pi", "-p", "--no-tools", "--no-skills", "--no-session", "--no-extensions",
-        "--no-mcp", "--no-prompt-templates", "--no-themes", "--no-approve",
-    ]
+    cmd = ["claude", "-p", "--safe-mode", "--tools", "", "--strict-mcp-config", "--no-session-persistence"]
     if model:
         cmd.extend(["--model", model])
 
     result = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=timeout)
     if result.returncode != 0:
-        raise RuntimeError(f"pi -p exited {result.returncode}\nstderr: {result.stderr}")
+        raise RuntimeError(f"claude -p exited {result.returncode}\n{result.stderr or result.stdout}")
     return result.stdout
 
 
@@ -66,7 +63,7 @@ def improve_description(
     else:
         scores_summary = f"Train: {train_score}"
 
-    prompt = f"""You are optimizing a skill description for a Pi agent skill called "{skill_name}". A "skill" is sort of like a prompt, but with progressive disclosure -- there's a title and description that the agent sees when deciding whether to use the skill, and then if it does use the skill, it reads the .md file which has lots more details and potentially links to other resources in the skill folder like helper files and scripts and additional documentation or examples.
+    prompt = f"""You are optimizing a skill description for a Claude Code skill called "{skill_name}". A "skill" is sort of like a prompt, but with progressive disclosure -- there's a title and description that the agent sees when deciding whether to use the skill, and then if it does use the skill, it reads the .md file which has lots more details and potentially links to other resources in the skill folder like helper files and scripts and additional documentation or examples.
 
 The description appears in the agent's "available_skills" list. When a user sends a query, the agent decides whether to invoke the skill based solely on the title and on this description. Your goal is to write a description that triggers for relevant queries, and doesn't trigger for irrelevant ones.
 
@@ -131,7 +128,7 @@ I'd encourage you to be creative and mix up the style in different iterations si
 
 Please respond with only the new description text in <new_description> tags, nothing else."""
 
-    text = _call_pi(prompt, model)
+    text = _call_claude(prompt, model)
 
     match = re.search(r"<new_description>(.*?)</new_description>", text, re.DOTALL)
     description = match.group(1).strip().strip('"') if match else text.strip().strip('"')
@@ -148,7 +145,7 @@ Please respond with only the new description text in <new_description> tags, not
     # Safety net: the prompt already states the 1024-char hard limit, but if
     # the model blew past it anyway, make one fresh single-turn call that
     # quotes the too-long version and asks for a shorter rewrite. (The old
-    # SDK path did this as a true multi-turn; `pi -p` is one-shot, so we
+    # SDK path did this as a true multi-turn; `claude -p` is one-shot, so we
     # inline the prior output into the new prompt instead.)
     if len(description) > 1024:
         shorten_prompt = (
@@ -161,7 +158,7 @@ Please respond with only the new description text in <new_description> tags, not
             f"important trigger words and intent coverage. Respond with only "
             f"the new description in <new_description> tags."
         )
-        shorten_text = _call_pi(shorten_prompt, model)
+        shorten_text = _call_claude(shorten_prompt, model)
         match = re.search(r"<new_description>(.*?)</new_description>", shorten_text, re.DOTALL)
         shortened = match.group(1).strip().strip('"') if match else shorten_text.strip().strip('"')
 

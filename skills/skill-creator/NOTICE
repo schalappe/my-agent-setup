@@ -4,11 +4,13 @@ Derived from the skill-creator skill of https://github.com/anthropics/skills
 License 2.0 (see LICENSE.txt).
 
 Modified by schalappe, 2026-12:
-- run_eval.py, improve_description.py, run_loop.py: run headless Pi (`pi -p`)
-  instead of `claude -p`; trigger detection reads Pi's JSON event stream.
+- run_eval.py, improve_description.py, run_loop.py: each query runs in a
+  throwaway project with the installed copy of the skill turned off; a failed
+  `claude -p` run raises instead of counting as no trigger.
 - package_skill.py: removed (Claude.ai `.skill` packaging).
-- quick_validate.py: accepts Pi's `disable-model-invocation` field.
+- quick_validate.py: accepts the `disable-model-invocation` and `argument-hint` fields.
 - SKILL.md, generate_report.py, eval-viewer/viewer.html, references/schemas.md:
-  Claude.ai, Cowork, and Claude Code instructions replaced by Pi.
+  Claude.ai and Cowork instructions removed.
+- SKILL.md: condensed, and its advice to write insistent descriptions removed.
 
 This copy is maintained locally and no longer tracked against upstream.
