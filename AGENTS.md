@@ -41,7 +41,7 @@ Read the rules below as consequences of two ideas, not a checklist:
 
 - Delegate only read-only legwork and mechanical tasks to other agents; money, security, and migration decisions stay with the main agent.
 - Treat other agents' warnings and review notes as claims to check, not orders: fix the valid ones, reject the others with a reason, and keep going.
-- Match checking to risk. By default, run the tests for what you changed once, then the full suite once at the end. Re-run a passing check only after a change that could break it, and benchmark only when I ask or when speed is the task. For a migration, money, security, or a bug that is hard to reproduce, check as much as you need.
+- Match checking to risk. By default, run the tests for what you changed, then once at the end the gate the repo sets for a change of that size. A small, targeted change gets targeted checks; keep the full suite for changes that can break code far from the diff. Re-run a passing check only after a change that could break it, and benchmark only when I ask or when speed is the task. For a migration, money, security, or a bug that is hard to reproduce, check as much as you need.
 - When user-visible behavior changes, verify the affected states (loading, empty, error, permission) in the real UI and backend; mocks and seeded data don't prove acceptance. Use a fresh verifier agent for large or risky changes, and don't repeat its work. Report unreachable states.
 - Before a wait over ~10 minutes, state what runs, expected duration, and where progress shows.
 - Before saying done: every acceptance criterion has evidence, temporary servers are stopped, and any worktree you created for a pushed branch is removed.
