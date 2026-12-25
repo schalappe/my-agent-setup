@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { baseRunRan, buildReviewPrompt, convergedRound, describeDiff, describeTicket, diffBloat, diffSize, extractFailedTests, FINDING_RULES, failuresCoveredByBase, type Finding, formatReviewGuide, hotspots, isFinding, isHeavyCommand, judgeBatches, bundleParts, liveScenarioWarning, MAX_LIVE_SCENARIOS, pairKey, patchParts, postResumeDivergence, RE_REVIEW_TASK, readReviewGuide, reviewTask, repeatsEarlier, resumedAfter, skillChecklist, verificationChecklist, verifyFastProblem } from "./gate";
 
@@ -1044,6 +1044,18 @@ test("verify-fast runs in the caller's cwd and exec enforces silence timeout", (
     expect(fastRes.exitCode).toBe(0);
     expect(fastRes.stdout.toString().trim()).toBe("ok-from-backend\ngreen");
 
+    // A passing check recorded on the same tree is reused; a failed one, or one from another tree, runs again.
+    const fast = (cmd: string) =>
+      Bun.spawnSync(["bun", `${import.meta.dir}/gate.ts`, "verify-fast", "1", "--", cmd], { cwd: repo, stdout: "pipe", stderr: "pipe" }).stdout.toString();
+    const counter = `echo ran >> "${root}/count"`;
+    mustGate("exec", "1", "--", counter);
+    expect(fast(counter)).toContain("reused exec/");
+    expect(readFileSync(`${root}/count`, "utf8")).toBe("ran\n");
+    writeFileSync(`${repo}/backend/other.txt`, "x\n");
+    expect(fast(counter)).not.toContain("reused");
+    expect(fast("exit 3")).not.toContain("reused");
+    expect(fast("exit 3")).not.toContain("reused");
+
     // Candidate 4: silence watchdog kills a hung command and exits 124 with a diagnostic.
     const hangRes = Bun.spawnSync(["bun", `${import.meta.dir}/gate.ts`, "exec", "1", "--", "sleep 10"], {
       cwd: repo,
@@ -1053,6 +1065,25 @@ test("verify-fast runs in the caller's cwd and exec enforces silence timeout", (
     });
     expect(hangRes.exitCode).toBe(124);
     expect(hangRes.stderr.toString()).toContain("silence timeout");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("exec --stop ends the check with everything it started and records a failing exit", async () => {
+  const { root, repo, mustGate } = gateRepo();
+  try {
+    const run = Bun.spawn(["bun", `${import.meta.dir}/gate.ts`, "exec", "1", "--", `sh -c 'echo $$ > "${root}/child.pid"; sleep 60; echo survived > "${root}/late"'; echo next > "${root}/late"`], {
+      cwd: repo,
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    while (!existsSync(`${root}/child.pid`) || !readFileSync(`${root}/child.pid`, "utf8")) await Bun.sleep(50);
+    const child = Number(readFileSync(`${root}/child.pid`, "utf8"));
+    expect(mustGate("exec", "1", "--stop")).toContain("stopped:");
+    expect(await run.exited).not.toBe(0);
+    expect(() => process.kill(child, 0)).toThrow();
+    expect(existsSync(`${root}/late`)).toBe(false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

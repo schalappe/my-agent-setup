@@ -39,6 +39,7 @@
 //                   round-N/evidence/exec-<k>.log, and records round-N/exec/<k>.json. Exits with the command's code.
 //                   A command running `gradlew` first waits for any other one in the same worktree (flock on its git
 //                   dir): two Gradle builds in one checkout race on build/classes and fail on code they never broke.
+//   exec N --stop   stops round N's running checks and everything they started; each records a failing exit.
 //   exec N --wait   waits up to WAIT_MINUTES for round N's running exec records, then prints every record. Exit 1 =
 //                   some still run.
 //   verify N        round N's verification outcome: `green`, `green (known failure on base: <cmd>)`, `red`, or
@@ -1463,8 +1464,12 @@ async function verifyFast(round: number, commands: string[]): Promise<string> {
   const cwd = process.cwd();
   const head = (await $`git rev-parse HEAD`.cwd(root).text()).trim();
   const currentTree = await tree(root);
+  // A check that already passed on this tree from this directory (the implementer records its final ones) keeps its result.
+  const earlier = await readExecRecords(dir, round);
   for (const cmd of commands) {
-    await execCheck(round, false, [cmd], cwd, { skipHeavyLock: true, fast: true });
+    const passed = latestFinished(earlier, (record) => !record.base && record.tree === currentTree && record.command === cmd && record.cwd === cwd);
+    if (passed?.record.exit === 0) console.log(`reused exec/${passed.k}.json: ${cmd}`);
+    else await execCheck(round, false, [cmd], cwd, { skipHeavyLock: true, fast: true });
   }
   const records = await readExecRecords(dir, round);
   const checks: Check[] = commands.map((cmd) => {
@@ -1480,6 +1485,28 @@ async function verifyFast(round: number, commands: string[]): Promise<string> {
   renameSync(`${verifyPath}.tmp`, verifyPath);
   const outcome = await readVerify(dir, String(round));
   return describeOutcome(outcome);
+}
+
+// Stops round N's running checks: SIGTERM to every process under each gate.ts exec, which then records a failing exit.
+// Signalling the recorded pid itself would leave the build running without its record.
+function descendants(pid: number): number[] {
+  const rows = Bun.spawnSync(["ps", "-axo", "pid=,ppid="]).stdout.toString().trim().split("\n").map((row) => row.trim().split(/\s+/).map(Number));
+  const found = [pid];
+  for (const parent of found) found.push(...rows.filter(([, ppid]) => ppid === parent).map(([child]) => child));
+  return found.slice(1);
+}
+
+async function stopExec(round: number): Promise<void> {
+  const records = await readExecRecords(await stateDir(), round);
+  for (const { k, record } of records.filter(({ record }) => record.exit === undefined && pidAlive(record.pid))) {
+    // A dead check's pid may belong to another process by now.
+    if (!Bun.spawnSync(["ps", "-o", "args=", "-p", String(record.pid)]).stdout.toString().includes("gate.ts")) continue;
+    for (const pid of descendants(record.pid))
+      try {
+        process.kill(pid, "SIGTERM");
+      } catch {} // already gone
+    console.log(`exec/${k}.json: stopped: ${record.command}`);
+  }
 }
 
 // Waits for round N's running checks, at most WAIT_MINUTES, then prints every record. Exit 1 = some still run.
@@ -1917,9 +1944,13 @@ if (import.meta.main) {
       process.exit(0);
     }
     if (command === "exec") {
-      const usage = "exec <round number> [--base] -- <command> | exec <round number> --wait";
+      const usage = "exec <round number> [--base] -- <command> | exec <round number> --wait | --stop";
       const round = Number(roundArg(args[0], usage));
       if (args[1] === "--wait") process.exit(await waitExec(round));
+      if (args[1] === "--stop") {
+        await stopExec(round);
+        process.exit(0);
+      }
       const base = args[1] === "--base";
       const separator = base ? 2 : 1;
       if (args[separator] !== "--") throw new Error(`usage: gate.ts ${usage}`);
