@@ -1,12 +1,9 @@
 // Reads the trace of one peer run into the facts the skills act on: the files the agent opened, its final answer, how
-// many tool calls it made, and whether it failed. Supports native Codex and Claude Code traces, both headless and
-// through T3 Code:
+// many tool calls it made, and whether it failed. Supports the headless traces of Codex and
+// Claude Code:
 //   codex     `codex exec --json` (peer.ts): `item.completed` (`command_execution`, `agent_message`), `turn.completed|failed`.
 //   claude    `claude -p --output-format stream-json --verbose` (peer.ts): `assistant` (`tool_use`), `user` (`tool_result`),
 //             final `result`.
-//   t3        `t3_thread_read(view: "activity")` of a Codex or Claude child run via delegate_task: one JSON object, or
-//             JSONL with one page per line, each `{ thread, items }`. A shell command is a `command_execution` item whose
-//             first text line is the command and the rest its output.
 // The gate counts a file as read only on proof that the model saw it whole: a whole-file read by Claude's `Read` tool
 // (`opened`), or the file's whole text in what a tool call returned to the model (`printed`). The words of a shell
 // command prove nothing, since `head -1 x`, `true || cat x`, and `cat x > /dev/null` name a file without showing it.
@@ -30,8 +27,6 @@ export type Trace = {
 };
 
 type Event = Record<string, unknown>;
-
-const T3_PROVIDERS = new Set(["codex", "claudeAgent"]);
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 const isString = (value: unknown): value is string => typeof value === "string";
@@ -61,8 +56,6 @@ export function parseJsonAnswer(text: string): unknown {
 }
 
 export function readTrace(text: string): Trace {
-  const pages = t3Pages(text);
-  if (pages) return readT3(pages);
   const events = parseEvents(text);
   return isCodexTrace(events) ? readCodex(events) : readClaude(events);
 }
@@ -75,24 +68,6 @@ function isCodexTrace(events: Event[]): boolean {
     event.type === "turn.failed" ||
     event.type === "error",
   );
-}
-
-type T3Page = { thread: Record<string, unknown>; items: unknown[] };
-
-const isT3Page = (value: unknown): value is T3Page =>
-  isObject(value) && isObject(value.thread) && Array.isArray(value.items);
-
-// The pages of a T3 activity dump, or undefined when the text is not one. A single object may be pretty-printed, so the
-// whole text is tried before its lines.
-function t3Pages(text: string): T3Page[] | undefined {
-  try {
-    const whole = JSON.parse(text) as unknown;
-    return isT3Page(whole) ? [whole] : undefined;
-  } catch {
-    // not one JSON value: JSONL, read line by line below
-  }
-  const events = parseEvents(text);
-  return events.length > 0 && events.every(isT3Page) ? events : undefined;
 }
 
 // What the gate collects from each successful tool call, in call order.
@@ -111,61 +86,13 @@ class Evidence {
   }
 }
 
-function readT3(pages: T3Page[]): Trace {
-  // Pages may overlap; a repeated position keeps its latest copy, in the place it first appeared.
-  const byPosition = new Map<unknown, Record<string, unknown>>();
-  const unpositioned: Record<string, unknown>[] = [];
-  for (const item of pages.flatMap((page) => page.items).filter(isObject)) {
-    if (typeof item.position === "number") byPosition.set(item.position, item);
-    else unpositioned.push(item);
-  }
-  const items = [...byPosition.values(), ...unpositioned];
-  const commands = items.filter((item) => item.type === "command_execution" && isString(item.text));
-  const tools = items.filter((item) => item.type === "dynamic_tool" && isString(item.text));
-  const evidence = new Evidence();
-  for (const item of commands.filter((command) => command.status === "completed")) {
-    const text = item.text as string;
-    const newline = text.indexOf("\n");
-    evidence.command(newline === -1 ? "" : text.slice(newline + 1));
-  }
-  for (const item of tools.filter((tool) => tool.status === "completed")) evidence.read(readT3Tool(item.text as string));
-  const answer = items.findLast(
-    (item) => item.type === "assistant_message" && item.status === "completed" && isString(item.text),
-  );
-  const text = isString(answer?.text) ? answer.text : "";
-  return {
-    ...evidence,
-    text,
-    output: parseJsonAnswer(text),
-    toolCalls: commands.length + tools.length,
-    // A dump from another provider (or an unfinished thread) never passes.
-    isError:
-      pages[pages.length - 1].thread.status !== "completed" ||
-      pages.some((page) => !isString(page.thread.providerInstanceId) || !T3_PROVIDERS.has(page.thread.providerInstanceId)),
-  };
-}
-
-// A whole-file read by a T3 dynamic_tool (`Read` or `read`) item text, or undefined.
-function readT3Tool(text: string): WholeRead | undefined {
-  let call: unknown;
-  try {
-    call = JSON.parse(text);
-  } catch {
-    return undefined; // a cut item text: no proof
-  }
-  if (!isObject(call) || (call.toolName !== "Read" && call.toolName !== "read") || call.isError === true) return undefined;
-  return fullFileRead(call.input, call.output);
-}
-
 // The whole-file read behind a `Read` call's input and output, or undefined. Whole means from the first line (offset
 // absent or 1) with no limit and no truncation notice.
 function fullFileRead(input: unknown, output: unknown): WholeRead | undefined {
-  if (!isObject(input) || !isString(output)) return undefined;
-  const path = isString(input.file_path) ? input.file_path : isString(input.path) ? input.path : undefined;
-  if (!path) return undefined;
+  if (!isObject(input) || !isString(input.file_path) || !input.file_path || !isString(output)) return undefined;
   if ((input.offset != null && input.offset !== 1) || input.limit != null) return undefined;
   if (/Use offset=\d+ to continue/.test(output) || /^\[Line \d+ is .*exceeds .* limit\. Use bash:/.test(output)) return undefined;
-  return { path, output };
+  return { path: input.file_path, output };
 }
 
 // The text blocks of a message or tool result, joined.

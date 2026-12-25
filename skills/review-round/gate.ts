@@ -769,10 +769,10 @@ export function isFinding(value: unknown): value is ReviewFinding {
   );
 }
 
-// Judges one reviewer process from its trace, review-<name>.jsonl, written by peer.ts or dumped from a T3 child (see
-// trace.ts). A reviewer that answers without opening its files can return zero findings that look exactly like a
-// clean review, so a review counts only when the run finished, the trace shows every file of its slice seen whole (its
-// patch text returned by any tool call, or the patch or source file read whole), and it ends with a well-formed result.
+// Judges one reviewer process from its trace, review-<name>.jsonl, written by peer.ts (see trace.ts). A
+// reviewer that answers without opening its files can return zero findings that look exactly like a clean review, so a
+// review counts only when the run finished, the trace shows every file of its slice seen whole (its patch text
+// returned by any tool call, or the patch or source file read whole), and it ends with a well-formed result.
 // On success it writes review-<name>.json from that result: the trace is the only source of the findings.
 async function judgeReview(roundDir: string, name: string): Promise<ReviewCheck> {
   // A round sliced before security joined reviewTask() still lists sec-<S> reviewers of slice <S>.

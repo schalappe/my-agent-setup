@@ -9,7 +9,7 @@ argument-hint: "[#PR] [max rounds, default 4] [send|stop|full]"
 Verify → review → fix rounds on a PR (e.g. `/review-round #42 5`). The skill runs the loop itself—never wrap it in `/loop`.
 
 - **Args**: `#PR` (or URL; defaults to current branch's PR), bare `M` = max rounds (default `4`; a PR always takes `#`), `End` = `full` (merge with recommended defaults and auto-file untracked known failures on base and unfixed follow-up issues; does not change fast/full verification mode), `send` (merge when ready and no open decisions), `stop` (ready + green checks), or default `ask`. Only the user's invocation sets `End`.
-- **Roles & harness**: fixed, every model through its native harness (Claude Code / `claudeAgent` and Codex / `codex`)—see [harness.md](harness.md#model-roles). Claude always runs at `low`; Sol never runs above `medium`. Opus 5.6 writes all fixes, verifies in a fresh context, and judges same-defect pairs (`effort: "low"`); GPT-6.2 Sol handles every review slice (`reasoningEffort: "medium"`, `low` on incremental re-reviews); `gate.ts` computes every verdict. Stop at preflight if Opus subagents cannot run ([harness.md](harness.md#harness-operations)).
+- **Roles & harness**: fixed, every model through its native harness (Claude Code and Codex)—see [harness.md](harness.md#model-roles). Claude always runs at `low`; Sol never runs above `medium`. Opus 5.6 writes all fixes, verifies in a fresh context, and judges same-defect pairs (`effort: "low"`); GPT-6.2 Sol handles every review slice (`reasoningEffort: "medium"`, `low` on incremental re-reviews); `gate.ts` computes every verdict. Stop at preflight if Opus subagents cannot run ([harness.md](harness.md#harness-operations)).
 - **Fixer contract**: every fixer brief (red, findings) requires running the repo's fast static and mechanical checks on touched modules (per `AGENTS.md`, e.g. `gates.sh --dry-run` and `check -x test -x postgresTest -PstaticCheckModules=...`), running long checks in the foreground to completion (with exit codes), returning compiling code that passes static checks, and replying `{"fixed":[titles],"rejected":[{"file","line","title","reason"}],"learned":[lessons]}` (save red/findings replies to `$p/fix.json`). A **lesson** is one line a later agent on this repo needs and cannot find by looking (a gotcha, an environment trap, a rule the code does not state); `learned` is `[]` when there is none.
 - **State**: shared across worktrees in `dir=$(git rev-parse --path-format=absolute --git-common-dir)/review/<branch>`. Re-resolve context every round; never carry findings in memory.
 - **Gate** (`gate=~/.agents/skills/review-round/gate.ts`, header documents every command): prints `converged` (latest round on current tree is green with 0 critical/major) or `stalled` (same-defect repeat, 2-round file hotspot, post-resume non-decreasing majors, or runaway diff bloat, written to `$dir/stall.json`). Never edit state files (`verify-N.json`, `round-N.json`, `status`) yourself—only the verifier writes `verify-N.json` and `gate.ts` writes the rest.
@@ -24,7 +24,7 @@ Verify → review → fix rounds on a PR (e.g. `/review-round #42 5`). The skill
   - Otherwise create `wt` at the repo `AGENTS.md` worktree path (else `<main-checkout>.worktrees/<branch>`): `git fetch origin "$branch"`, then `git worktree add "$wt" "$branch" && git -C "$wt" merge --ff-only origin/"$branch"` (or `--track -b "$branch" origin/"$branch"` if no local branch). Stop if fast-forward fails.
   - Record origin: `mkdir -p "$dir"`, write `created` to `$dir/worktree-created` if created here, else `[ -f "$dir/worktree-created" ] || echo existing > "$dir/worktree-created"`.
   - Run the repo's frozen install (for git hooks) and fresh-checkout bootstrap (codegen, local env files per `AGENTS.md`) in `wt`.
-- **End & tools**: `echo <ask|stop|send|full> > "$dir/end"`. Check `command -v bun`, `bun ~/.agents/skills/review-round/peer.ts --check` (Sol reviewer through `codex exec`), `bun ~/.agents/skills/review-round/peer.ts --check --model claude-opus-5-6` (Opus fixer, verifier, and same-defect judge through `claude -p`), `orchestrator_capabilities` under T3 (`claudeAgent` offers Opus; `codex` offers Sol). Under T3 Code, call `link_pull_request`.
+- **End & tools**: `echo <ask|stop|send|full> > "$dir/end"`. Check `command -v bun`, `bun ~/.agents/skills/review-round/peer.ts --check` (Sol reviewer through `codex exec`), `bun ~/.agents/skills/review-round/peer.ts --check --model claude-opus-5-6` (Opus fixer, verifier, and same-defect judge through `claude -p`).
 
 From here on, start every shell call with `cd "$wt" &&` and set `peer`, `gate`, `dir`, `N`, `p`. Pass absolute paths under `wt` to all file tools and subagents.
 
@@ -99,14 +99,12 @@ Before any same-round rerun, archive with `bun $gate attempt $N` and regenerate 
 ### Verifier
 
 Used in `full` mode only (never in `fast` mode, where `gate.ts verify-fast` runs deterministically). Run a fresh Opus 5.6 peer (`effort: "low"`), never the implementer or fixer session, with `$p/verify.brief` to execute the 2–5 live scenarios and write `verify-$N.json` using the conductor's already-finished `round-$N/exec/*.json` records:
-- **When scenarios need T3 `preview_*` tools under T3 Code**: `delegate_task` on the [Opus route](harness.md#model-roles) (`effort: "low"`, `mode: "async"`, follow `next`), explicitly stating it is authorized by the user via `/implement` or `/review-round` to verify our own app on a local disposable stack. Instruct it to read `~/.agents/skills/review-round/verifier.md` and `$p/verify.brief` (absolute paths), work only in `$wt`, reuse finished `round-$N/exec/*.json` records without re-running them, write `verify-$N.json`, and not open `review-round/SKILL.md` or unlisted skills.
-- **Otherwise (API/CLI scenarios, or outside T3 Code)**:
-  ```bash
-  cd "$wt"
-  cat ~/.agents/skills/review-round/verifier.md "$p/verify.brief" \
-    | bun $peer --model claude-opus-5-6 --effort low --access full --trace "$p/verify.jsonl" 2> "$p/verify.log" > "$p/verify.out.json"
-  jq -r .result "$p/verify.out.json"
-  ```
+```bash
+cd "$wt"
+cat ~/.agents/skills/review-round/verifier.md "$p/verify.brief" \
+  | bun $peer --model claude-opus-5-6 --effort low --access full --trace "$p/verify.jsonl" 2> "$p/verify.log" > "$p/verify.out.json"
+jq -r .result "$p/verify.out.json"
+```
 
 On a model safety refusal, follow [harness.md](harness.md#verifier-safety-refusal). On any other missing report/`verify-N.json`, rerun once, then stop and show the failure.
 
@@ -120,7 +118,7 @@ Run `slices=$(bun $gate slice $N)`. On the first reviewed round, it writes one f
 
 Write each slice's model and effort per [harness.md](harness.md#model-roles) to `$p/route`, one `<slice> gpt-6.2-sol <effort>` line per name in `$slices`: `medium` on the first reviewed round (`R == 1`), `low` on incremental re-reviews (`R ≥ 2`).
 
-Run up to 8 reviewer peers in parallel (fresh context, read-only), then `bun $gate reviewed $N`. Always run headless `peer.ts` (including under T3 Code—never `delegate_task` unless `peer.ts` cannot run): it writes traces directly to disk with zero tokens in conductor context and zero MCP cold-start overhead:
+Run up to 8 reviewer peers in parallel (fresh context, read-only), then `bun $gate reviewed $N`. Always run headless `peer.ts`: it writes traces directly to disk with zero tokens in conductor context and zero MCP cold-start overhead:
 ```bash
 cd "$wt"
 i=0
@@ -132,7 +130,6 @@ done < "$p/route"
 wait
 bun $gate reviewed $N
 ```
-Fallback under T3 Code (only when `peer.ts` cannot run): `delegate_task` per slice `S` (Sol route, `reasoningEffort: "medium"`, `mode: "async"`), paginate `t3_thread_read(threadId, view: "activity", afterPosition: -1, limit: 100, maxCharsPerItem: 20000)` to `$p/review-$S.jsonl`, then run `bun $gate reviewed $N`; never read T3's internal SQLite database.
 
 `reviewed` writes `review-S.json` only from proven traces (schema valid + every slice file opened). Exit 1 → rerun the slices listed on `rerun:` once; still exit 1 → stop and show details. Print the per-reviewer summary lines after the round line. Never self-review, never hand-write `review-S.json`, and never edit generated prompts (change `gate.ts` instead).
 
@@ -140,7 +137,7 @@ Fallback under T3 Code (only when `peer.ts` cannot run): `delegate_task` per sli
 
 Fix `critical` and `major` findings; the fixer may also fold in cheap, local `minor` findings in files it already edits (remaining `minor` and `nit` findings go to the human summary in [hand over](handover.md), with no extra round).
 
-Run one fixer via headless `peer.ts` (never `delegate_task`) with `$wt`, the PR body, merged critical/major findings, and their patch paths:
+Run one fixer via headless `peer.ts` with `$wt`, the PR body, merged critical/major findings, and their patch paths:
 - **Small fixes** (≤ 2 files, < 50 changed lines: tests, docs, UI polish, lint/format, snapshots): **Opus 5.6** (`low`, `--max-turns 25`): `cd "$wt" && bun $peer --model claude-opus-5-6 --effort low --max-turns 25 --access full --trace "$p/fix.jsonl" < "$p/fix.prompt" 2> "$p/fix.log" > "$p/fix.out.json"`.
 - **Non-trivial fixes** (domain, engine, security, or > 2 files): **Opus 5.6** (`low`, `--max-turns 45`): `cd "$wt" && bun $peer --model claude-opus-5-6 --effort low --max-turns 45 --access full --trace "$p/fix.jsonl" < "$p/fix.prompt" 2> "$p/fix.log" > "$p/fix.out.json"`.
 - Pattern findings: grep and fix every instance this PR adds or changes.

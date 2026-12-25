@@ -9,6 +9,6 @@ Modified by schalappe, 2026-12:
 - package_skill.py: removed (Claude.ai `.skill` packaging).
 - quick_validate.py: accepts Pi's `disable-model-invocation` field.
 - SKILL.md, generate_report.py, eval-viewer/viewer.html, references/schemas.md:
-  Claude.ai, Cowork, and Claude Code instructions replaced by Pi and T3 Code.
+  Claude.ai, Cowork, and Claude Code instructions replaced by Pi.
 
 This copy is maintained locally and no longer tracked against upstream.

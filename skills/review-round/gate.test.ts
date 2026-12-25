@@ -376,7 +376,7 @@ function gateRepo() {
 }
 
 test("a revert back to a converged round's tree converges again and hands over that round's minors", () => {
-  const { root, dir, git, gate, commit, round } = gateRepo();
+  const { root, git, gate, commit, round } = gateRepo();
   try {
     commit("feature");
     round(1, [{ severity: "minor", title: "Round one minor" }]);
@@ -678,16 +678,6 @@ test("one whole cat of slice-A.patch shows every file of the slice; a partial, e
   }
 }, 60_000);
 
-// A T3 activity dump of a Codex reviewer: one `command_execution` call per [path, output], then a clean answer.
-const t3CodexReview = (...reads: [string, string][]) =>
-  JSON.stringify({
-    thread: { providerInstanceId: "codex", status: "completed" },
-    items: [
-      ...reads.map(([path, output], i) => ({ position: i + 1, type: "command_execution", status: "completed", text: `$ cat ${path}\n${output}` })),
-      { position: reads.length + 1, type: "assistant_message", status: "completed", text: '{"findings": []}' },
-    ],
-  });
-
 test("patchParts cuts a long patch into runs of whole lines under both limits, and keeps a short one whole", () => {
   const limit = { bytes: 20, lines: 3 };
   expect(patchParts("a\nb\n", limit)).toEqual(["a\nb\n"]);
@@ -744,7 +734,7 @@ test("a patch too long for one read is listed as parts, and counts only when eve
     for (const part of parts) expect(prompt).toContain(part);
     expect(prompt).not.toContain(`${roundDir}/patches/big.py.patch\n`);
     const read = (files: string[]) =>
-      t3CodexReview(...files.map((file): [string, string] => [file, readFileSync(file, "utf8")]));
+      codexReview(...files.map((file): [string, string] => [`cat ${file}`, readFileSync(file, "utf8")]));
 
     writeFileSync(`${roundDir}/review-A.jsonl`, read(parts.slice(0, 2)));
     const out = gate("reviewed", "1");
@@ -757,7 +747,7 @@ test("a patch too long for one read is listed as parts, and counts only when eve
   }
 }, 60_000);
 
-test("a T3 Codex reviewer is reviewed by a whole read of each patch, never by a truncated read of the bundle", () => {
+test("a Codex reviewer is reviewed by a whole read of each patch, never by a truncated read of the bundle", () => {
   const { root, repo, dir, git, gate, mustGate, verified } = gateRepo();
   try {
     writeFileSync(`${repo}/a.py`, "x = 1\n");
@@ -769,13 +759,13 @@ test("a T3 Codex reviewer is reviewed by a whole read of each patch, never by a 
     const roundDir = `${dir}/round-1`;
     expect(readFileSync(`${roundDir}/review-A.prompt`, "utf8")).toContain("read each patch path listed in <slice> whole");
     const bundle = readFileSync(`${roundDir}/slice-A.patch`, "utf8");
-    const patch = (name: string): [string, string] => [`${roundDir}/patches/${name}.patch`, readFileSync(`${roundDir}/patches/${name}.patch`, "utf8")];
+    const patch = (name: string): [string, string] => [`cat ${roundDir}/patches/${name}.patch`, readFileSync(`${roundDir}/patches/${name}.patch`, "utf8")];
 
-    writeFileSync(`${roundDir}/review-A.jsonl`, t3CodexReview([`${roundDir}/slice-A.patch`, `${bundle.slice(0, bundle.indexOf("=== PATCH: b.py ==="))}\n…`]));
+    writeFileSync(`${roundDir}/review-A.jsonl`, codexReview([`cat ${roundDir}/slice-A.patch`, `${bundle.slice(0, bundle.indexOf("=== PATCH: b.py ==="))}\n…`]));
     const out = gate("reviewed", "1");
     expect(out.exit).toBe(1);
     expect(out.out).toContain("A: not reviewed, 1/2 files opened");
-    writeFileSync(`${roundDir}/review-A.jsonl`, t3CodexReview(patch("a.py"), patch("b.py")));
+    writeFileSync(`${roundDir}/review-A.jsonl`, codexReview(patch("a.py"), patch("b.py")));
     expect(gate("reviewed", "1")).toMatchObject({ exit: 0, out: expect.stringContaining("A: 0 finding(s), 2/2 files opened") });
   } finally {
     rmSync(root, { recursive: true, force: true });

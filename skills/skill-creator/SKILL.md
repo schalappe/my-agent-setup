@@ -170,7 +170,7 @@ Put results in `<skill-name>-workspace/` as a sibling to the skill directory. Wi
 
 ### Step 1: Spawn all runs (with-skill AND baseline) in the same turn
 
-For each test case, spawn two subagents in the same turn — one with the skill, one without. Every subagent runs through Pi on the model powering this session: under T3 Code, `delegate_task` (`mode: "async"`); outside T3, one background `pi -p --mode json --no-session --model <provider/id> < <task file> > <run dir>/trace.jsonl` per run, from the run directory. This is important: don't spawn the with-skill runs first and then come back for baselines later. Launch everything at once so it all finishes around the same time.
+For each test case, spawn two subagents in the same turn — one with the skill, one without. Every subagent runs through Pi on the model powering this session: one background `pi -p --mode json --no-session --model <provider/id> < <task file> > <run dir>/trace.jsonl` per run, from the run directory. This is important: don't spawn the with-skill runs first and then come back for baselines later. Launch everything at once so it all finishes around the same time.
 
 **With-skill run:**
 
@@ -208,7 +208,7 @@ Update the `eval_metadata.json` files and `evals/evals.json` with the assertions
 
 ### Step 3: As runs complete, capture timing data
 
-When each subagent task completes, read its `total_tokens` and `duration_ms` (from the task result under T3, or from the `usage` of the last assistant message and the wall time of a `pi -p` run). Save this data immediately to `timing.json` in the run directory:
+When each subagent task completes, read its `total_tokens` and `duration_ms` (from the `usage` of the last assistant message and the wall time of a `pi -p` run). Save this data immediately to `timing.json` in the run directory:
 
 ```json
 {
@@ -246,7 +246,7 @@ Put each with_skill version before its baseline counterpart.
    ```
    For iteration 2+, also pass `--previous-workspace <workspace>/iteration-<N-1>`.
 
-   **No display** (a remote machine, or T3 Code on a server): If `webbrowser.open()` is not available or the environment has no display, use `--static <output_path>` to write a standalone HTML file instead of starting a server. Feedback will be downloaded as a `feedback.json` file when the user clicks "Submit All Reviews". After download, copy `feedback.json` into the workspace directory for the next iteration to pick up.
+   **No display** (a remote machine): If `webbrowser.open()` is not available or the environment has no display, use `--static <output_path>` to write a standalone HTML file instead of starting a server. Feedback will be downloaded as a `feedback.json` file when the user clicks "Submit All Reviews". After download, copy `feedback.json` into the workspace directory for the next iteration to pick up.
 
 Note: please use generate_review.py to create the viewer; there's no need to write custom HTML.
 

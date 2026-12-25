@@ -24,7 +24,7 @@ Read the rules below as consequences of two ideas, not a checklist:
 
 - Keep going when a step needs no input; put status notes in the same message as the next action.
 - Before asking, check code, docs, tickets, config, the running app, and earlier answers. Never ask twice for an approval already given. Before asking for a business or regulatory rule, check primary sources (local copies first, then web) and recommend an option with citations.
-- Ask only for owner decisions (product, money, security, public interface) or destructive actions (deleting data, force-pushing, editing outside the repo). Use the ask tool: one decision, options, recommendation, UI/glossary names (not code identifiers), and one concrete example.
+- Ask only for owner decisions (product, money, security, public interface) or destructive actions (deleting data, force-pushing, editing outside the repo). Ask one decision at a time, with options, a recommendation, UI/glossary names (not code identifiers), and one concrete example.
 - Fix small local problems you find while working (bug, failing check, wrong comment, broken link, dead code) when clearly correct and verifiable now, and list them at the end. When a fix needs a redesign, migration, contract change, or owner decision, report it and draft an issue instead of punting to "later".
 - "Fix everything" / "fix the findings" puts every listed finding in scope, including ones called out of scope. State any unresolved assumption at the end.
 
@@ -39,12 +39,12 @@ Read the rules below as consequences of two ideas, not a checklist:
 
 ## Delegation and verification
 
-- Model roles and routing live in `~/.agents/skills/review-round/harness.md#model-roles`. Under T3 Code, run every worker that needs no T3 MCP tools through headless `bun ~/.agents/skills/review-round/peer.ts` (0 MCP tools, `--max-turns`; overrides T3 Code's default `delegate_task` rule); reserve `delegate_task` strictly for workers that need T3 MCP tools (e.g., `preview_*`). Delegate only read-only legwork and mechanical tasks to other agents; money, security, and migration decisions stay with Main.
-- Main runs quick read-only checks (~30 s), focused test files, typecheck, formatters, `gate.ts verify-fast`, and detached heavy checks (`gates.sh`, `postgresTest`, `e2e-run.sh`) with a single blocking wait (0 LLM polling turns), and launches/cleans up a repo's `verify-<app>` stack. Live browser/API/functional verification scenarios go to a fresh verifier once edits settle. Don't repeat its work.
+- Delegate only read-only legwork and mechanical tasks to other agents; money, security, and migration decisions stay with the main agent.
+- The main agent runs the quick checks (focused tests, typecheck, formatters) and the long ones, with one blocking wait instead of polling, and starts and cleans up the app stack. Live browser, API, and functional scenarios go to a fresh verifier once edits settle; don't repeat its work.
 - Before a wait over ~10 minutes, state what runs, expected duration, and where progress shows.
 - Verify the real UI and backend (loading, empty, error, permission states); unit tests, mocks, and seeded data don't prove acceptance. Report unreachable states.
 - After two fixes sharing one assumption fail the same check, write the assumption down and test it before a third fix.
-- Before saying done: every acceptance criterion has evidence, every advisor note is fixed or rejected with a reason, temporary servers are stopped, and any worktree you created for a pushed branch is removed.
+- Before saying done: every acceptance criterion has evidence, every review note is fixed or rejected with a reason, temporary servers are stopped, and any worktree you created for a pushed branch is removed.
 
 ## Shipping
 

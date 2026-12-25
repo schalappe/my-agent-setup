@@ -23,7 +23,7 @@ const LOG_READERS = new Set(["grep", "rg", "head", "tail", "awk"]);
 const POLL_CHECKS = new Set(["pgrep", "tail", "cat", "grep"]);
 
 const POLLING =
-  "Blocked: never use sleep/nohup polling loops. Use Bash(run_in_background: true) + t3_background_wait (or end turn), or watch_pull_request for PR checks.";
+  "Blocked: never use sleep/nohup polling loops. Use Bash(run_in_background: true) and end the turn, or `gh pr checks <N> --watch` for PR checks.";
 const MASKED =
   "Blocked: a pipe without `set -o pipefail`, or `|| true`, hides the exit code of gate.ts / gates.sh / e2e-run.sh / ./gradlew. Drop it (gate.ts already logs to exec-<k>.log) or, for a pipe, prefix with `set -o pipefail;`.";
 

@@ -15,7 +15,7 @@ If no issue tracker is configured, tell the user to run `/setup-repo`.
 
 ### 1. Pin the fixed point
 
-Use the fixed point the user gave (SHA, branch, tag, `main`, `HEAD~5`); ask if omitted. Verify `git rev-parse <fixed-point>`, non-empty diff, and the [Sol route](../review-round/harness.md#model-roles) (`orchestrator_capabilities` under T3: the `codex` provider offers it).
+Use the fixed point the user gave (SHA, branch, tag, `main`, `HEAD~5`); ask if omitted. Verify `git rev-parse <fixed-point>`, non-empty diff, and the [Sol route](../review-round/harness.md#model-roles) (`bun ~/.agents/skills/review-round/peer.ts --check`).
 
 Build one diff command (`git diff <fixed-point>...HEAD`) excluding generated files (`git check-attr linguist-generated diff`, generated clients/specs) via `':(exclude)<path>'` and record the excluded list + `git log <fixed-point>..HEAD --oneline`. Collect gate results and evidence paths; any missing or failing required gate blocks a clean verdict.
 
@@ -32,7 +32,7 @@ Write `standards.prompt`, `spec.prompt`, and `correctness.prompt` in `d=$(mktemp
 - **Spec**: spec path/contents. Ask for missing/partial requirements, scope creep, and wrong implementations, quoting the spec line.
 - **Correctness**: spec path/contents (when present). Ask to check callers outside the diff (`git grep`), UI/read states (loading, empty, error, refused, forbidden), write failure paths (validation, partial success, retry, concurrency), and dependency-bump changelogs/lockfiles on realistic production paths. Zero findings is valid.
 
-Dispatch in parallel via headless `peer.ts` everywhere, including under T3 Code ([harness.md](../review-round/harness.md#harness-operations)):
+Dispatch in parallel via headless `peer.ts` ([harness.md](../review-round/harness.md#harness-operations)):
 ```bash
 for axis in standards spec correctness; do
   bun ~/.agents/skills/review-round/peer.ts --model gpt-6.2-sol --effort medium --access read --add-dir "$d" --trace "$d/$axis.jsonl" \
@@ -41,7 +41,6 @@ done
 wait
 ```
 Read `jq -r .result "$d/<axis>.json"` and print `.tool_calls` + `.opened`. Rerun once if missing, `.is_error`, or `.tool_calls == 0`, then report failed. Never write an axis's report yourself.
-Fallback under T3 Code (only if `peer.ts` cannot run): `delegate_task` (`mode: "async"`) per axis on the Sol route (`reasoningEffort: "medium"`), reading `$d/<axis>.prompt` from repo root without editing tracked files. If an axis fails or `t3_thread_read(view: "activity")` shows 0 tool calls, rerun once then report failed.
 
 ### 4. Mutation check
 
