@@ -2,37 +2,36 @@
 
 ## NumPy Docstrings
 
-Use NumPy docstring style for every function and class.
+Write a docstring when it tells the caller something the name and signature do not: a contract, a side effect, an error, a unit. Skip it otherwise, unless the repo's linter requires one. Use NumPy style, and include only the sections that add information.
 
 - Keep section headers such as `Parameters`, `Returns`, `Raises`, and `Notes`.
-- Compress prose inside sections; preserve contracts.
-- Tests use one-line docstrings.
-- `__init__.py` files contain only a one-line docstring.
+- Keep the prose inside sections short, and preserve contracts.
+- In tests and `__init__.py` files, one line is enough.
 
 ```python
 def fetch_user(user_id: int) -> User:
-    """Fetch user. Cache stale ≤60s.
+    """Fetch a user. The cached copy may be up to 60 s old.
 
     Parameters
     ----------
     user_id : int
-        Unique id. Negative -> raises.
+        Must not be negative.
 
     Returns
     -------
     User
-        Hydrated. Never None.
+        Fully loaded, never None.
 
     Raises
     ------
     ValueError
-        user_id < 0.
+        If `user_id` is negative.
     """
 ```
 
 ## Comment Prefixes
 
-Preserve prefix; compress only trailing prose.
+Keep the prefix and edit only the text after it.
 
 | Prefix   | Purpose                                          |
 |----------|--------------------------------------------------|

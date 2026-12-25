@@ -1,6 +1,6 @@
 ---
 name: power-of-ten
-description: "Use when writing, changing, or reviewing code, or when the user mentions Power of Ten or NASA/JPL coding rules: applies Holzmann's ten rules (simple control flow, bounded loops and memory, short functions, assertions, narrow scope, checked returns, limited metaprogramming and indirection, zero warnings)."
+description: "Use when the user asks for Power of Ten or NASA/JPL coding rules, or when writing, changing, or reviewing safety- or mission-critical or embedded code, or code in a repo whose AGENTS.md opts in: applies Holzmann's ten rules (simple control flow, bounded loops and memory, short functions, assertions, narrow scope, checked returns, limited metaprogramming and indirection, zero warnings)."
 ---
 
 # Power of Ten
@@ -19,7 +19,7 @@ The rules target C. Every rule protects one of four properties, and the property
 Pick one before writing or reviewing, and state it in one line:
 
 - **Strict**: C, C++, embedded or `no_std` Rust, safety- or mission-critical code, or a repo whose `AGENTS.md` opts in. Apply the rules literally; a violation is a finding.
-- **Adapted** (default elsewhere): apply each rule through its language translation in [references/languages.md](references/languages.md) (read the section for the language you touch: Python, TypeScript/JavaScript, Java, Rust, or the method for any other language). A deviation is acceptable when the code carries a one-line comment saying why the rule does not fit here; an unexplained deviation is a finding.
+- **Adapted** (any other code the user asks to check): apply each rule through its language translation in [references/languages.md](references/languages.md) (read the section for the language you touch: Python, TypeScript/JavaScript, Java, Rust, or the method for any other language). A deviation is acceptable when the code carries a one-line comment saying why the rule does not fit here; an unexplained deviation is a finding.
 
 The paper's own stance on exceptions: "it will be easier to comply with the rule than to explain why non-compliance might be acceptable." Reach for compliance first, a justification comment second.
 

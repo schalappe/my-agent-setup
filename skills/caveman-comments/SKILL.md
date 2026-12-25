@@ -3,7 +3,7 @@ name: caveman-comments
 description: "Use when writing or editing code comments or docstrings (including JSDoc and Rustdoc) in Python, TypeScript/TSX, or Rust."
 ---
 
-Caveman comments: substance stay, fluff die. Why > what.
+Write few comments, and make each one a short, complete sentence that says why the code is the way it is.
 
 ## Load References
 
@@ -20,19 +20,18 @@ Once triggered, apply to every new or touched comment/docstring this session.
 
 1. Load matching references.
 2. Prefer self-documenting code; delete prose code already says.
-3. Compress survivors: fragments OK; articles, filler, and hedging gone; short words; `X -> Y` for causality.
+3. Shorten the rest: cut filler and hedging, use short words, and keep the articles and verbs so the comment reads at first glance.
 4. Preserve contracts: technical terms, error strings, types, units, side effects, preconditions, invariants.
-5. Use safety exception only when terse risks harm: `unsafe`, security warnings, irreversible ops, tricky preconditions. Full sentences allowed there; return to caveman after.
+5. Take the space you need when brevity risks harm: `unsafe`, security warnings, irreversible operations, tricky preconditions.
 
 Comment-only work never changes code, signatures, imports, or behavior. Requested code changes still follow loaded style rules.
 
-Done when every targeted comment/docstring is deleted as restater, left untouched by boundary, or compressed with all contracts preserved.
+Done when every targeted comment or docstring is deleted because it restates the code, left untouched because of a boundary below, or shortened with all its contracts preserved.
 
-## Compression Rules
+## Style
 
 Drop:
 
-- Articles: `a`, `an`, `the`
 - Filler: `just`, `really`, `basically`, `simply`
 - Pleasantries, throat-clearing, narrative
 - Prose repeating nearby code
@@ -40,29 +39,28 @@ Drop:
 Prefer:
 
 - Imperative mood
-- One word when enough
-- `X -> Y` for causality
+- One sentence when it is enough
 - Exact domain words over generic synonyms
 
 Bad: `// We need to do this because the API sometimes returns null on rate-limit`
-Good: `// API null on rate-limit -> retry once.`
+Good: `// The API returns null when rate-limited, so retry once.`
 
 Bad: `// Increment the counter by one`
 Good: delete.
 
 ## Rust — Rustdoc
 
-Keep `///`, `//!`, and sections (`# Errors`, `# Panics`, `# Safety`, `# Examples`). Compress prose.
+Keep `///`, `//!`, and sections (`# Errors`, `# Panics`, `# Safety`, `# Examples`). Keep the prose short.
 
 ```rust
-/// Fetch user. Cache stale ≤60s.
+/// Fetches a user. The cached copy may be up to 60 s old.
 ///
 /// # Errors
-/// `Err` if id < 0 or DB unreachable.
+/// Returns `Err` if `id` is negative or the database is unreachable.
 fn fetch_user(id: i64) -> Result<User, FetchErr> { ... }
 ```
 
-## Safety Exception
+## Safety comments
 
 ```rust
 /// # Safety
@@ -74,7 +72,7 @@ fn fetch_user(id: i64) -> Result<User, FetchErr> { ... }
 
 ## Boundaries
 
-- Compress code comments and docstrings only. Prose outside code (docs, PR bodies, issues) follows the `unslop` skill, whose rule 33 forbids this style there.
+- This skill covers code comments and docstrings only. Prose outside code (docs, PR bodies, issues) follows the `unslop` skill.
 - Rewrite prose inside comments/docstrings only during comment-only work.
-- Keep project-required prefixes; compress text after prefix only.
+- Keep project-required prefixes; edit only the text after the prefix.
 - Keep licenses, generated-file banners, and external spec text exact unless explicitly asked.

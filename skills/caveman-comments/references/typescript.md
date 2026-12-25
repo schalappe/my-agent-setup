@@ -1,31 +1,31 @@
 # TypeScript and TSX
 
-## JSDoc on Business Logic
+## JSDoc
 
-Always document business-logic modules: services, repositories, helpers, and utilities.
+Write JSDoc when it tells the caller something the name and types do not. Skip it otherwise, unless the repo's linter requires it.
 
-- **Module:** Top-level `@module` JSDoc states responsibility.
-- **Exported functions:** Keep `@param`, `@returns`, and applicable `@throws` tags.
+- **Module:** Add a top-level `@module` JSDoc when the responsibility is not clear from the file name.
+- **Exported functions:** Include only the `@param`, `@returns`, and `@throws` tags that add information.
 - **Non-obvious behavior:** Document side effects, preconditions, and business rules.
-- Keep tag bodies terse; preserve tags and contracts.
+- Keep tag bodies short, and preserve existing contracts.
 
 ```ts
 /**
  * @module userService
- * Fetch users. Cache stale ≤60s.
+ * Fetches users. Cached copies may be up to 60 s old.
  */
 
 /**
- * Fetch user by id.
- * @param id - User id. Negative -> throws.
- * @returns Hydrated user. Never null.
- * @throws {RangeError} id < 0.
+ * Fetches a user by id.
+ * @param id - Must not be negative.
+ * @returns The fully loaded user, never null.
+ * @throws {RangeError} If `id` is negative.
  */
 ```
 
 ## Comment Prefixes
 
-Preserve prefix; compress only trailing prose.
+Keep the prefix and edit only the text after it.
 
 | Prefix    | Purpose                                          |
 | --------- | ------------------------------------------------ |

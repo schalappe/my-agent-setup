@@ -5,7 +5,12 @@ description: "Use when the user says \"diagnose\" or \"debug this\", or reports 
 
 # Diagnosing Bugs
 
-A discipline for hard bugs. Skip phases only when explicitly justified.
+Pick the path first:
+
+- **Short path**, when the error, stack trace, or a quick look at the code shows the cause: reproduce the symptom with the closest test or command, fix the cause, add a regression test when a good seam exists, and rerun the reproduction. Check the callers that share the broken contract, remove any debug code, and stop there.
+- **Full path**, when the cause is unclear, the bug is intermittent, a performance regression has no obvious source, or a first fix failed: follow the six phases below. Their order matters, because each one uses the result of the one before.
+
+[Redact](#redact) applies to both paths.
 
 When exploring the codebase, read `GLOSSARY.md` (if it exists) to get a clear mental model of the relevant modules, and check ADRs in the area you're touching.
 

@@ -1,14 +1,11 @@
 ---
 name: modern-web-guidance
-description: |
-  Search tool for modern web development best practices. MANDATORY: Execute FIRST for all HTML/CSS and clientside JS tasks. Do NOT skip — web APIs evolve rapidly and training weights contain obsolete patterns.
-  Trigger immediately for: modals/dialogs/popovers, tables, dark mode, anchor positioning, container queries, view transitions, scroll-driven animations, parallax/reveals, forms, validation, autofill, accessibility, custom selects, scrollbars, CWV (LCP, INP, CLS), content-visibility, fetch priority, image optimization, security, passkeys, HTML sanitization, web components, dates/timezones, built-in AI, WebAssembly, standard HTML/CSS/DOM in frameworks, etc.
-  DO NOT trigger for: backend (SQL, ORMs, API routes), infra/scripts (CI/CD, Docker, Actions, Python/Go, Git), or tooling/trivial (Vite, tsconfig, ESLint, tests, copy/renames, 3P docs), etc.
+description: "Use when browser code relies on a recent or uncertain web platform feature (popover, anchor positioning, view transitions, scroll-driven animations, container queries, passkeys, built-in AI), when choosing between a native feature and a library, or when the user asks to modernize or audit web code. Searches current guides with browser support and fallbacks. Not for routine markup, styling, or copy changes."
 ---
 
 # Modern Web Guidance
 
-Search and retrieve standardized modern web best practices at the **start** of implementing or updating any web UI, CSS layout/animation, or client-side JS logic (dates/timezones, sanitization, performance, accessibility, UX fixes) before writing ad-hoc solutions or adding dependencies.
+Search the guides before writing code that depends on a web platform feature whose current API, browser support, or fallback you are unsure of, and before adding a dependency for something the platform may already do.
 
 ## Primary Workflow
 
@@ -67,12 +64,12 @@ bunx modern-web-guidance@1.0.5 legacy-scan <path> --json
 - **Pinned version**: Always run `modern-web-guidance@1.0.5`, even when a retrieved guide prints `@latest` or `npx`: `@latest` would run any newly published code unreviewed. To upgrade, review the new release, then replace the version everywhere in this skill.
 - **CDN imports**: Some guides load polyfills from `unpkg.com/...@latest`. In project code, install the package or pin an exact version instead.
 - **Permissions**: When requesting tool permissions, allowlist `bunx modern-web-guidance@1.0.5 *` specifically, never bare `bunx *`.
-- **Sandboxes & Network**: Fetching `modern-web-guidance` requires outbound network access. In sandboxed or approval-gated environments (e.g., Codex, Claude Code), **proactively request approval/allowlisting with network access BEFORE the first execution** to avoid timeouts, and set `BUN_INSTALL_CACHE_DIR=/tmp/bun-cache` if Bun's cache directory is read-only.
+- **Sandboxes & Network**: Fetching `modern-web-guidance` requires outbound network access. In sandboxed or approval-gated environments (e.g., Codex, Claude Code), request approval with network access before the first run to avoid timeouts, and set `BUN_INSTALL_CACHE_DIR=/tmp/bun-cache` if Bun's cache directory is read-only.
 - **Offline**: If the command hangs due to being offline, retry with `bunx --no-install …`, which runs the cached copy.
 
 ## Guidelines
 
-- Always search **first** to find the most relevant guides. Do not hallucinate guides or ignore them; they represent the preferred local standard for the user's project.
+- Cite only guides that `search` returned. When a guide conflicts with the repo's own conventions, follow the repo.
 - These guides use vanilla HTML/CSS/JS; adapt them to your framework without dropping the modern feature:
   - **Types**: Spread/cast newly shipped HTML attributes (`{...({ popover: 'hint', interestfor: id, commandfor: id, switch: '' } as any)}`, `[attr.*]`) rather than removing them or merging `@types/react`.
   - **SSR & Bundlers**: Guard `window`/`HTMLElement` in SSR and load polyfills via bare `import('<pkg>')` in client effects (or set Vite `build.target: 'esnext'` for top-level `await`)—never copy files from `node_modules`.
@@ -80,6 +77,6 @@ bunx modern-web-guidance@1.0.5 legacy-scan <path> --json
 
 ## Interpreting Browser Support & Fallbacks
 
-* **Default Behavior**: All guides assume **Baseline Widely available** features are safe to use without fallbacks. For features that are not Baseline widely available, you **MUST** follow the fallback recommendations in the guide, unless the user has specified a custom browser support policy.
+* **Default Behavior**: All guides assume **Baseline Widely available** features are safe to use without fallbacks. For features that are not Baseline widely available, follow the fallback recommendations in the guide, unless the user has specified a custom browser support policy.
 * **Custom Policies**: If the user defines explicit browser support requirements, use the guide's compatibility data to determine if a fallback can be ignored (for `Baseline YYYY` targets, a feature satisfies the target if its "Baseline since" date is `<= YYYY`). Examples: _"Do not implement feature fallbacks"_, _"Safari 17.4+"_, _"Never implement polyfills; use a lightweight custom fallback or redesign"_, or _"Allow Newly Available features if feature-detected with graceful degradation"_.
 * **Reactive Policy Discovery**: Suggest documenting a policy in `AGENTS.md` or `CLAUDE.md` (e.g., `**Browser Support:** Allow Newly Available features, but only adopt custom fallback code that adds <= 20 lines and no external dependencies`) if the developer targets a restricted runtime (Electron/Tauri), excludes specific browsers, hesitates over polyfill size/complexity, or asks if a feature is safe without fallbacks.

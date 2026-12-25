@@ -17,4 +17,4 @@ Applies to Python, TypeScript, and TSX files.
 1. Prefer clear structure and naming over explanatory prose.
 2. Keep comments minimal; reserve them for non-obvious or large logic sections.
 3. Explain why, not what nearby code does.
-4. Apply skill compression rules to every new or touched comment/docstring.
+4. Apply the skill's style rules to every new or touched comment and docstring.
