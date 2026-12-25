@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Wrapper around /usr/bin/gh: on ntaama/kari-banking, `gh issue create` needs --milestone and --parent
-# (kari-banking docs/agents/issue-tracker.md#choosing-a-parent). GH_ISSUE_NO_PARENT=1 exempts the parent, for creating
-# a grouping issue. The parent must be an open grouping issue ("Area: theme" title): a deliverable ticket
-# (Conventional Commit title) or a closed issue turns into a catch-all for follow-ups found while implementing it.
-# GH_ISSUE_TICKET_PARENT=1 allows a deliverable ticket as parent, for a planned split of that ticket only.
+# (kari-banking docs/agents/issue-tracker.md#choosing-a-parent). GH_ISSUE_NO_PARENT=1 exempts the parent, for a
+# standalone ticket no grouping issue covers, or for a new grouping issue. The parent must be an open grouping issue
+# ("Area: theme" title): a deliverable ticket (Conventional Commit title) or a closed issue turns into a catch-all for
+# follow-ups found while implementing it.
+# The parts of a split ticket are siblings ordered by blocked-by links, never sub-issues of that ticket.
 # The real gh is the first one on PATH that is not this wrapper (/usr/bin on Linux, Homebrew on macOS).
 real=""
 while IFS= read -r candidate; do
@@ -36,14 +37,14 @@ if [[ "${1:-}" == issue && "${2:-}" == create ]]; then
     [[ -n "$milestone" ]] || missing+=" --milestone"
     [[ -n "$parent" || "${GH_ISSUE_NO_PARENT:-}" == 1 ]] || missing+=" --parent"
     if [[ -n "$missing" ]]; then
-      echo "gh issue create: every kari-banking issue needs a milestone and a parent; missing:$missing." >&2
+      echo "gh issue create: every kari-banking issue needs a milestone, and a parent when a grouping issue fits; missing:$missing." >&2
       echo "The parent is the grouping issue whose title covers the new issue's subject, not the ticket where you found it." >&2
-      echo "None fits: first create a grouping issue titled 'Area: theme' with GH_ISSUE_NO_PARENT=1 (docs/agents/issue-tracker.md#choosing-a-parent)." >&2
+      echo "None fits: create the ticket on its own with GH_ISSUE_NO_PARENT=1. Create a grouping issue only for two or more open tickets (docs/agents/issue-tracker.md#choosing-a-parent)." >&2
       echo "Open grouping issues:" >&2
       list_grouping_issues >&2
       exit 2
     fi
-    if [[ -n "$parent" && "${GH_ISSUE_TICKET_PARENT:-}" != 1 ]]; then
+    if [[ -n "$parent" ]]; then
       parent_number="${parent##*/}"
       parent_number="${parent_number#\#}"
       info=$("$real" issue view "$parent_number" -R ntaama/kari-banking --json state,title --jq '"\(.state)\t\(.title)"' 2>/dev/null) || info=""
@@ -58,8 +59,8 @@ if [[ "${1:-}" == issue && "${2:-}" == create ]]; then
       fi
       if [[ -n "$reason" ]]; then
         echo "gh issue create: $reason." >&2
-        echo "Attach the new issue to the open grouping issue whose title covers its subject, or create one titled 'Area: theme' with GH_ISSUE_NO_PARENT=1." >&2
-        echo "Planned split of that ticket only: rerun with GH_ISSUE_TICKET_PARENT=1 (docs/agents/issue-tracker.md#choosing-a-parent)." >&2
+        echo "Attach the new issue to the open grouping issue whose title covers its subject, or create it on its own with GH_ISSUE_NO_PARENT=1." >&2
+        echo "Splitting a ticket: file the parts beside it, under the same parent, with blocked-by links (docs/agents/issue-tracker.md#choosing-a-parent)." >&2
         echo "Open grouping issues:" >&2
         list_grouping_issues >&2
         exit 2
